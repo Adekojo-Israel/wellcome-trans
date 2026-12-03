@@ -7,6 +7,6 @@ window.WELLCOME_CONFIG = {
   // After deploying, paste your live site address here (e.g. 'https://your-site.netlify.app/').
   // Email links (confirm sign-up, reset password) will then always return people to this address,
   // even if they signed up from a preview, localhost or editor window. Leave '' to use the current page.
-  siteUrl: '',
+  siteUrl: 'https://wellcome-trans.netlify.app/',
   supabasePublishableKey: 'sb_publishable_e_YKkewfEp-eY1F_c9Tc2Q_Ty88wxdm'
 };
