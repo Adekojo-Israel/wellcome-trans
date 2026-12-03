@@ -3,7 +3,7 @@
   'use strict';
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const tables = ['customers', 'orders', 'payments', 'expenses'];
-  const PROFILE_BUCKET = 'wellcome-profile-image'; // Match the existing private bucket in the shared Supabase project.
+  const PROFILE_BUCKET = 'wellcome-profile-images'; // Match the existing private bucket in the shared Supabase project.
   let business = null;
   let user = null;
   let ready = false;
