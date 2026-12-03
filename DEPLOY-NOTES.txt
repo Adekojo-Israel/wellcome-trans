@@ -1,0 +1,16 @@
+WELLCOME HYBRID — SEPARATE NETLIFY DEPLOYMENT
+
+This folder is the static web app root. index.html is at this folder's top level.
+Deploy this folder as a NEW Netlify site. Do not replace the existing WELLCOME site.
+
+Before Firebase Hybrid AI cloud inference can work on the new hostname:
+1. Create a reCAPTCHA Enterprise website key restricted to the new *.netlify.app hostname.
+2. Register the Firebase web app in Firebase App Check with that key.
+3. Add the site key to scripts/firebase-config.js as appCheckSiteKey.
+4. Redeploy this folder and test Firebase AI Logic.
+
+Until then, Firebase AI Logic is intentionally blocked by the app's App Check guard;
+the existing authenticated Supabase smart-function and local fallback paths remain.
+
+The app uses the same Supabase project as the existing WELLCOME version. Test actual
+cross-version record synchronization after deployment; do not assume it until verified.

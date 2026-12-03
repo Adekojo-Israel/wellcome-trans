@@ -1,0 +1,50 @@
+{
+  "reportType": "WELLCOME_TRANSACTION_CASE",
+  "reportVersion": 1,
+  "generatedAt": "2026-12-02T09:09:11.188Z",
+  "scope": "Workspace records and explicitly linked evidence only; no bank or payment-provider verification was performed.",
+  "subject": {
+    "type": "order",
+    "id": "o-test-1",
+    "label": "Ada Okonkwo",
+    "amount": 150000,
+    "currency": "NGN",
+    "date": "2026-11-15",
+    "status": "open",
+    "reference": null
+  },
+  "relatedOrder": {
+    "id": "o-test-1",
+    "customer": "Ada Okonkwo",
+    "description": "Website redesign",
+    "amount": 150000,
+    "status": "open"
+  },
+  "relatedPayments": [
+    {
+      "id": "p-test-1",
+      "amount": 75000,
+      "date": "2026-11-20",
+      "status": "recorded",
+      "reference": "TRF-001"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-1",
+      "name": "invoice.pdf",
+      "category": "Invoice",
+      "linkType": "order",
+      "linkId": "o-test-1",
+      "extractedAmount": null,
+      "extractionStatus": null
+    }
+  ],
+  "findings": [],
+  "decision": "REVIEW_REQUIRED",
+  "limitations": [
+    "This report organizes existing workspace records; it does not authenticate documents.",
+    "A possible match or missing attachment is not proof of payment, non-payment, fraud or wrongdoing.",
+    "Verify important facts against original documents and the relevant bank or payment provider."
+  ]
+}

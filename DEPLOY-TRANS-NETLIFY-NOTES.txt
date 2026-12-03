@@ -1,0 +1,41 @@
+WELLCOME TRANS — NETLIFY DEPLOYMENT NOTES
+Prepared: 3 December 2026
+
+DEPLOY THIS PROJECT FOLDER AS A NEW NETLIFY SITE.
+Do not replace the existing WELLCOME Original or WELLCOME HYBRID sites.
+
+PUBLISH DIRECTORY
+- The project root is this folder (index.html is at the root).
+- netlify.toml specifies publish = "." and no build command.
+
+SHARED SUPABASE STATUS CONFIRMED BY THE OWNER
+- Required tables checked: businesses, business_memberships, payments,
+  evidence_documents, evidence_extractions, wellcome_profiles, assistant_chats.
+- Private storage buckets checked: wellcome-evidence and wellcome-profile-image.
+- Nine relevant RLS policies were reported by the owner.
+- The five split-payment columns were added and then verified in public.payments:
+  parent_payment_id, allocated_amount, split_remainder, split_at,
+  split_history_updated_at.
+
+IMPORTANT CODE ALIGNMENT
+- scripts/cloud-sync.js now uses the existing private bucket name
+  wellcome-profile-image (singular), matching the live Supabase project.
+- Evidence uploads continue to use the existing private wellcome-evidence bucket.
+
+DATABASE SAFETY
+- Do not run supabase/APPLY-IN-SUPABASE-SQL-EDITOR.sql as part of this deployment.
+  It is an older setup script that attempts to recreate policies and configure
+  a differently named profile-image bucket. The live database has already been
+  inspected and the split-payment columns have already been added.
+- No live database changes are performed by this ZIP.
+
+AFTER DEPLOYMENT
+1. Sign in using the same account used by the two existing WELLCOME apps.
+2. Confirm the same business workspace appears.
+3. Test one harmless customer/payment read first.
+4. Test a small profile-image upload and confirm it uses the existing bucket.
+5. Test evidence listing/download before uploading new evidence.
+6. Test a split payment and confirm it appears consistently across apps.
+
+A successful Netlify deployment does not by itself prove live Supabase
+cross-app synchronization. Complete the checks above before declaring sync verified.

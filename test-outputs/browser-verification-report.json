@@ -1,0 +1,151 @@
+{
+  "runAt": "2026-12-02T09:09:12.650Z",
+  "appUrl": "http://localhost:8743/",
+  "total": 28,
+  "pass": 27,
+  "fail": 0,
+  "blocked": 1,
+  "results": [
+    {
+      "name": "Open application tab",
+      "status": "PASS",
+      "detail": "Tab id: CFCDFD8F976515A1C2D57988AF523AA2"
+    },
+    {
+      "name": "App loads (200 OK)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Sign-in",
+      "status": "BLOCKED",
+      "detail": "Auth gate is visible and shell is hidden — live Supabase credentials are required. This verification cannot authenticate without a real account. Proceeding with offline / localStorage-seeded mode if the app supports it."
+    },
+    {
+      "name": "App shell accessible (localStorage-seeded offline mode)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance page loads",
+      "status": "PASS",
+      "detail": "Monthly overview"
+    },
+    {
+      "name": "Case report buttons present in Recent money movement",
+      "status": "PASS",
+      "detail": "3 \"Build case report\" button(s) found"
+    },
+    {
+      "name": "Payment row in Recent money movement",
+      "status": "PASS",
+      "detail": "data-kind=\"payment\" button found"
+    },
+    {
+      "name": "Expense row in Recent money movement",
+      "status": "PASS",
+      "detail": "data-kind=\"expense\" button found"
+    },
+    {
+      "name": "Order row in Recent money movement",
+      "status": "PASS",
+      "detail": "data-kind=\"order\" button found"
+    },
+    {
+      "name": "Case report: payment",
+      "status": "PASS",
+      "detail": "reportType ✓, decision=REVIEW_REQUIRED ✓, subject.type=payment ✓, findings: [evidence-not-linked]"
+    },
+    {
+      "name": "Case report JSON valid: payment",
+      "status": "PASS",
+      "detail": "1270 bytes, valid JSON"
+    },
+    {
+      "name": "Case report saved to disk: payment",
+      "status": "PASS",
+      "detail": "C:\\Users\\hp\\Downloads\\WELLCOME-TRANS-KIROWEEEN-2026-12-02\\WELLCOME-TRANS-KIROWEEEN-2026\\test-downloads\\wellcome-transaction-case-payment-test.json"
+    },
+    {
+      "name": "Case report: expense",
+      "status": "PASS",
+      "detail": "reportType ✓, decision=REVIEW_REQUIRED ✓, subject.type=expense ✓, findings: [evidence-not-linked]"
+    },
+    {
+      "name": "Case report JSON valid: expense",
+      "status": "PASS",
+      "detail": "1146 bytes, valid JSON"
+    },
+    {
+      "name": "Case report saved to disk: expense",
+      "status": "PASS",
+      "detail": "C:\\Users\\hp\\Downloads\\WELLCOME-TRANS-KIROWEEEN-2026-12-02\\WELLCOME-TRANS-KIROWEEEN-2026\\test-downloads\\wellcome-transaction-case-expense-test.json"
+    },
+    {
+      "name": "Case report: order",
+      "status": "PASS",
+      "detail": "reportType ✓, decision=REVIEW_REQUIRED ✓, subject.type=order ✓, findings: [none]"
+    },
+    {
+      "name": "Case report JSON valid: order",
+      "status": "PASS",
+      "detail": "1377 bytes, valid JSON"
+    },
+    {
+      "name": "Case report saved to disk: order",
+      "status": "PASS",
+      "detail": "C:\\Users\\hp\\Downloads\\WELLCOME-TRANS-KIROWEEEN-2026-12-02\\WELLCOME-TRANS-KIROWEEEN-2026\\test-downloads\\wellcome-transaction-case-order-test.json"
+    },
+    {
+      "name": "Download anchor appended to DOM before click (Firefox fix)",
+      "status": "PASS",
+      "detail": "Fixed pattern present"
+    },
+    {
+      "name": "Blob URL revoked after download",
+      "status": "PASS",
+      "detail": "URL.revokeObjectURL called"
+    },
+    {
+      "name": "Finance regression: Cash flow chart section",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance regression: Monthly breakdown table",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance regression: Import bank statement section",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance regression: Expense anomaly signals section",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance regression: Payments awaiting reconciliation section",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance regression: Financial health signals section",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Finance regression: Evidence coverage metric",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "No unexpected JS errors in browser console",
+      "status": "PASS",
+      "detail": "1 console.error() call(s) present but all are expected cloud-auth errors from the bypass (no real Supabase session)"
+    }
+  ],
+  "consoleErrors": []
+}

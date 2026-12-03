@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0F172A"><meta name="description" content="WELLCOME TRANS — Transaction Intelligence & Financial Investigation. Know Every Transaction. Trust Every Record.">
+  <title>WELLCOME TRANS — Transaction Intelligence & Financial Investigation</title>
+  <link rel="stylesheet" href="styles/tokens.css"><link rel="stylesheet" href="styles/global.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="scripts/supabase-config.js" defer></script>
+  <script src="scripts/theme.js" defer></script>
+  <script src="scripts/cloud-sync.js" defer></script>
+  <script src="scripts/document-intelligence.js" defer></script>
+  <script src="scripts/evidence-receipt.js" defer></script>
+  <script src="scripts/finance-intelligence.js" defer></script>
+<script src="scripts/firebase-config.js" defer></script>
+<script type="module" src="scripts/firebase-ai-bootstrap.js"></script>
+  <script src="scripts/app.js" defer></script>
+  <script src="scripts/motion.js" defer></script>
+  <script src="scripts/auth.js" defer></script>
+</head>
+<body class="auth-pending">
+<div id="startupSkeleton" class="startup-skeleton" role="status" aria-live="polite" aria-label="Loading WELLCOME workspace"><div class="skeleton-brand"><span class="brand-mark">W</span><span>WELLCOME TRANS</span></div><div class="skeleton-layout"><aside><i></i><i></i><i></i><i></i><i></i></aside><main><div class="skeleton-line wide"></div><div class="skeleton-line"></div><div class="skeleton-cards"><i></i><i></i><i></i></div><div class="skeleton-panel"></div></main></div><p>Preparing your secure workspace… <span id="startupElapsed">0 ms</span></p></div>
+<div class="app-shell" hidden>
+  <aside class="sidebar" id="sidebar">
+    <a href="#overview" class="brand" data-view="overview"><span class="brand-mark">W</span><span>WELLCOME TRANS</span></a>
+    <div class="workspace-label">WORKSPACE</div>
+    <nav class="navigation" aria-label="Main navigation">
+      <a href="#overview" class="nav-link active" data-view="overview"><span>⌂</span>Overview</a>
+      <a href="#orders" class="nav-link" data-view="orders"><span>▤</span>Orders</a>
+      <a href="#payments" class="nav-link" data-view="payments"><span>⇄</span>Payments</a>
+      <a href="#customers" class="nav-link" data-view="customers"><span>♧</span>Customers</a>
+      <a href="#expenses" class="nav-link" data-view="expenses"><span>▥</span>Expenses</a>
+      <a href="#evidence" class="nav-link" data-view="evidence"><span>▧</span>Evidence</a>
+      <a href="#audit" class="nav-link" data-view="audit"><span>◷</span>Audit history</a>
+<a href="#finance" class="nav-link" data-view="finance"><span>₦</span>Finance &amp; Reconciliation</a>
+      <a href="#intelligence" class="nav-link" data-view="intelligence"><span>◈</span>Intelligence</a>
+      <a href="#assistant" class="nav-link" data-view="assistant"><span>✦</span>AI Assistant</a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a href="#settings" class="nav-link" data-view="settings"><span>⚙</span>Settings</a>
+      <button type="button" class="nav-link nav-signout" data-auth-signout><span>⎋</span>Sign out</button>
+      <div class="profile"><div class="avatar" id="sidebarProfileAvatar" role="button" tabindex="0" data-action="open-profile-settings" aria-label="Open profile settings">W</div><div><strong id="sidebarProfileName">Business Owner</strong><small id="sidebarProfileMeta">My workspace</small></div></div>
+    </div>
+  </aside>
+  <button id="sidebarBackdrop" class="sidebar-backdrop" type="button" aria-label="Close navigation" hidden></button>
+  <main class="main-content">
+    <header class="topbar"><button class="menu-button" id="menuButton" aria-label="Toggle navigation">☰</button><div class="breadcrumb">Workspace <span>/</span> <strong id="breadcrumbCurrent">Overview</strong></div><div class="topbar-actions"><span class="local-label">BUSINESS WORKSPACE</span><div class="avatar" id="topbarProfileAvatar" role="button" tabindex="0" data-action="open-profile-settings" aria-label="Open profile settings">W</div></div></header>
+    <section class="dashboard" id="viewRoot" aria-live="polite"></section>
+    <footer class="footer"><span>WELLCOME TRANS</span><span>Know Every Transaction. Trust Every Record.</span><span>Secure business workspace · Cloud sync when connected</span></footer>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+</body></html>

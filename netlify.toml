@@ -1,0 +1,5 @@
+[build]
+  publish = "."
+  command = ""
+
+# This is a static hash-routed application; no SPA fallback is added.

@@ -1,0 +1,39 @@
+{
+  "reportType": "WELLCOME_TRANSACTION_CASE",
+  "reportVersion": 1,
+  "generatedAt": "2026-12-02T09:09:11.174Z",
+  "scope": "Workspace records and explicitly linked evidence only; no bank or payment-provider verification was performed.",
+  "subject": {
+    "type": "payment",
+    "id": "p-test-1",
+    "label": "Ada Okonkwo",
+    "amount": 75000,
+    "currency": "NGN",
+    "date": "2026-11-20",
+    "status": "recorded",
+    "reference": "TRF-001"
+  },
+  "relatedOrder": {
+    "id": "o-test-1",
+    "customer": "Ada Okonkwo",
+    "description": "Website redesign",
+    "amount": 150000,
+    "status": "open"
+  },
+  "relatedPayments": [],
+  "evidence": [],
+  "findings": [
+    {
+      "code": "evidence-not-linked",
+      "severity": "review",
+      "message": "No receipt is linked to this payment.",
+      "interpretation": "A missing attachment does not establish that the transaction did not occur."
+    }
+  ],
+  "decision": "REVIEW_REQUIRED",
+  "limitations": [
+    "This report organizes existing workspace records; it does not authenticate documents.",
+    "A possible match or missing attachment is not proof of payment, non-payment, fraud or wrongdoing.",
+    "Verify important facts against original documents and the relevant bank or payment provider."
+  ]
+}

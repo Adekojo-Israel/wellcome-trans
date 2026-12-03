@@ -1,0 +1,33 @@
+{
+  "reportType": "WELLCOME_TRANSACTION_CASE",
+  "reportVersion": 1,
+  "generatedAt": "2026-12-02T09:09:11.180Z",
+  "scope": "Workspace records and explicitly linked evidence only; no bank or payment-provider verification was performed.",
+  "subject": {
+    "type": "expense",
+    "id": "x-test-1",
+    "label": "Office supplies",
+    "amount": 12500,
+    "currency": "NGN",
+    "date": "2026-11-22",
+    "status": "not specified",
+    "reference": null
+  },
+  "relatedOrder": null,
+  "relatedPayments": [],
+  "evidence": [],
+  "findings": [
+    {
+      "code": "evidence-not-linked",
+      "severity": "review",
+      "message": "No expense receipt is linked to this expense.",
+      "interpretation": "A missing attachment does not establish that the transaction did not occur."
+    }
+  ],
+  "decision": "REVIEW_REQUIRED",
+  "limitations": [
+    "This report organizes existing workspace records; it does not authenticate documents.",
+    "A possible match or missing attachment is not proof of payment, non-payment, fraud or wrongdoing.",
+    "Verify important facts against original documents and the relevant bank or payment provider."
+  ]
+}
