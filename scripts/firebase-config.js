@@ -8,5 +8,5 @@ window.WELLCOME_FIREBASE_CONFIG = {
   storageBucket: "wellcome-hybrid-ai.firebasestorage.app",
   messagingSenderId: "247755102924",
   appId: "1:247755102924:web:45d9606ca7d51e90438069",
-  appCheckSiteKey: ""
+  appCheckSiteKey: "6LerejouAAAAAJ6qPZif1lt16jxq_M-tzPtAZunB"
 };
