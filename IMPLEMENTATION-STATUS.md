@@ -1,64 +1,60 @@
-# WELLCOME HYBRID — implementation and verification status
+# WELLCOME TRANS — Final source verification status
 
-Audit date: 30 November 2026
+Audit date: 4 December 2026
+Source: latest owner-supplied `WELLCOME-TRANS-VOICE-DELETE-SYNC-FIX-2026-12-04.zip`, including the working voice-note cross-device deletion fix.
 
-## Source audit
+## Scope reviewed
 
-- Compared the original WELLCOME v0.37 `source/` tree with the supplied `WELLCOME-HYBRID-NETLIFY-READY` archive.
-- Original source contains 51 files; the prepared archive contains all 51 original files plus four additions/packaging files. No original source file is missing from the prepared archive.
-- The prepared archive's `scripts/app.js` and `index.html` differ from the original; the other original source files match byte-for-byte.
-- The prepared archive includes the existing Supabase project URL and publishable key, and uses the existing Edge Function name `smart-function`.
-- The prepared archive includes Firebase AI Logic modules, but App Check's site-key field is blank. It therefore cannot make Firebase AI Logic requests until deployment-specific App Check setup is completed.
-- The prepared README contained stale statements claiming core business records were local-only. This competition README has been rewritten to describe the actual implementation more carefully and to disclose limits.
-- The source contains no service worker or offline app-shell cache. Local storage exists, but a fresh offline page load and durable offline write queue are not established.
+- Vanilla JavaScript application shell, routing, auth, cloud sync, AI integrations, inventory, finance/reconciliation, evidence and voice-note flows.
+- Supabase client configuration and included SQL/migration documentation.
+- Responsive styles, transitions, loading indicators, voice capture layout and reduced-motion handling.
+- Netlify configuration, deployment notes, README and automated tests.
 
-## Changes in this competition copy
+## Source-level verification
 
-- Preserved the complete prepared application source and assets in a separate folder.
-- Added explicit App Check token acquisition (`getToken`) before Firebase AI Logic generation. This is a client-side token acquisition check, not proof of Firebase Console enforcement.
-- Added a response provenance label that reports `ON_DEVICE` or `IN_CLOUD` from the Firebase SDK response and labels unknown provenance as unconfirmed.
-- Added a README, `.gitignore`, Netlify static-site configuration and Apache-2.0 license.
-- No production Supabase SQL was run, no production records were modified, and no original application was overwritten.
-
-## Automated tests
-
-The following source-level tests were run against the competition source tree and passed:
-
-- `run-phase4-checks.sh`
-- `test-ai-resilience-source.sh`
-- `test-split-payment-source.sh`
-- `test-ai-fallback-runtime.js`
-- `node --test source/tests/finance-intelligence.test.js`
-
-These checks validate source-level wiring and selected local financial/fallback behaviours only. A local HTTP server returned 200 for the project root; a headless Chromium runtime attempt did not complete, so browser rendering remains NOT TESTED.
-
-## Required live tests — not yet performed
-
-| Test | Result | Evidence / reason |
+| Check | Result | Notes |
 |---|---|---|
-| JavaScript syntax | PASS | All application JavaScript files passed `node --check` after the competition-copy changes. |
-| Original feature source retained | PASS | All 51 original source files are present; prepared app/index differences were reviewed. |
-| Settings and guided tour runtime | NOT TESTED | No browser session available in this audit. |
-| Supabase authentication | NOT TESTED | Requires live browser/account authorization. |
-| Supabase record read/write | NOT TESTED | Requires live browser/account authorization and production schema state. |
-| Cross-device sync | NOT TESTED | Requires two authenticated sessions/devices and a controlled test record. |
-| Firebase initialization | NOT TESTED | Requires deployed browser runtime and valid App Check setup. |
-| App Check token | NOT TESTED | No deployment hostname or reCAPTCHA Enterprise site key has been supplied/configured. |
-| Firebase cloud inference | NOT TESTED | Blocked until App Check is configured and a live request is tested. |
-| On-device inference | NOT TESTED | Requires supported desktop Chrome, flags, device capability and model initialization. |
-| Offline fallback/recovery | NOT TESTED | Source-level local fallback checks pass; no real browser network-offline test or durable sync queue test. |
-| Mobile responsiveness | NOT TESTED | Requires real-device browser test. |
+| JavaScript syntax (`scripts/*.js`, `styles/app.js`) | PASS | No syntax errors found. |
+| `node --test tests/*.test.js` | PASS | 28 tests passed after final polish. |
+| `node tests/test-ai-fallback-runtime.js` | PASS | Local fallback behaviour checks passed. |
+| `bash tests/run-phase4-checks.sh` | PASS | Existing source checks passed. |
+| `bash tests/test-ai-resilience-source.sh` | PASS | Existing AI resilience checks passed. |
+| `bash tests/test-split-payment-source.sh` | PASS | Existing split-payment checks passed. |
+| ZIP integrity | PASS | Archive test completed without errors. |
 
-## Exact remaining actions
+## Final changes in this review
 
-1. Create a new Netlify site for this competition copy and obtain its final hostname.
-2. Create/register a reCAPTCHA Enterprise Web key for that hostname; set `appCheckSiteKey` in `scripts/firebase-config.js`.
-3. Configure Firebase App Check for the web app and confirm Firebase AI Logic enforcement/metrics.
-4. Set the competition site's Supabase Auth `siteUrl` and redirect allow-list without changing the production database or project.
-5. Run the deployed browser tests, including a second signed-in browser/device for cross-device sync.
-6. Test on-device inference on supported desktop Chrome and capture the SDK-reported source.
-7. Test mobile layout and offline behaviour on actual devices.
-8. Review the final public Git history for secrets before pushing; obtain the user's explicit confirmation before making the source repository public.
-9. Record and publish the demo, then complete the hackathon submission.
+1. Corrected profile-image Storage access to use the already verified existing shared bucket `wellcome-profile-image` (singular). The source previously used `wellcome-profile-images` (plural), which did not match the owner's recorded live bucket name. No bucket was created and no SQL was run.
+2. Replaced the sign-out failure's native browser alert with the app's existing accessible toast notification and plain-language guidance.
+3. Reduced nested entrance animation by limiting the general page-head animation; the existing metric, panel and list motion remains. The approved voice recording layout and its placement were preserved.
+4. Increased saved voice-note play/delete touch targets to 40px without moving the recording controls.
+5. Kept reduced-motion support and added a test to guard it.
+6. Added conservative Netlify response headers, including microphone permission for this same origin and disabling framing/camera/geolocation. No restrictive CSP was added because the app relies on existing third-party SDK/CDN integrations.
+7. Corrected release documentation to use the existing TRANS GitHub repository and Netlify site. Removed conflicting instructions to create a new site.
+8. Marked the old profile/chat setup instructions as historical because their plural profile-image bucket name does not match the existing live bucket.
 
-Do not represent any NOT TESTED item as passed.
+## Shared-system safety
+
+- No database schema, table, column, RLS policy, Storage bucket or Supabase project was changed.
+- No Original WELLCOME or WELLCOME HYBRID source files were changed.
+- No deployment was performed.
+- Existing Supabase and Firebase project identifiers remain in their existing config files.
+- The current Supabase Auth site URL remains `https://wellcome-trans.netlify.app/`.
+
+## Still requires live verification after deployment
+
+| Check | Status |
+|---|---|
+| Sign-in and sign-out against the production Supabase project | NOT RUN in this source audit |
+| Profile-picture upload/download using the singular bucket | NOT RUN in this source audit |
+| Voice-note save, delete and refresh between two devices | Previously reported working by the owner; not re-tested in this environment |
+| AI chat sync across two devices | Previously reported working by the owner; not re-tested in this environment |
+| Live Firebase AI Logic / App Check request | NOT RUN in this source audit |
+| Mobile and desktop visual inspection in real browsers | NOT RUN in this source audit |
+| Netlify header behaviour after deploy | NOT RUN in this source audit |
+
+Automated source tests cannot verify browser permissions, real microphone capture, production Storage policies, actual network latency, Firebase console enforcement or visual rendering on the owner's devices. Do not describe those checks as newly passed.
+
+## Release decision
+
+The source package is ready for the owner's final GitHub push and existing Netlify deployment, subject to the short live smoke test above. No further feature work is recommended before the submission video.

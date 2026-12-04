@@ -107,10 +107,7 @@ available in the workspace.
 
 ### 6. Keeping records available across devices
 
-Customer records, orders, payments, expenses, evidence metadata, business profile and AI
-conversation history are all cloud-synchronised through Supabase. The device-local copy is
-always kept and updated from the cloud on sign-in. Cloud is authoritative for matching IDs;
-device-only records are merged in and uploaded during hydration.
+Customer records, orders, payments, expenses, inventory products and stock movements, evidence metadata/files, business profile and AI conversation history use Supabase cloud storage. Auxiliary collections (credits, refunds, event histories, voice-note metadata and workspace settings) use the additive `wellcome_workspace_records` table. Device-local copies are caches/offline recovery sources; local-only records must be migrated rather than silently discarded. Voice recordings are stored as private audio objects in the existing `wellcome-evidence` bucket, while the transcript and storage metadata are stored with the voice-note record. Cloud persistence must be tested for each category before being described as complete.
 
 ---
 
@@ -129,8 +126,7 @@ without it being independently verified:
 - **Accounting advice.** Net cash movement figures and financial indicators in the Finance
   view are descriptive summaries of recorded data, not audited accounts, profit calculations
   or financial advice.
-- **Stock or inventory tracking.** WELLCOME TRANS does not have an inventory ledger. The AI
-  assistant discloses this explicitly when asked about stock.
+- **Inventory verification.** WELLCOME TRANS now includes a product catalogue and stock-movement ledger. Stock figures are business-entered records, not independently verified physical counts. The app must distinguish recorded stock from physically verified stock and must not imply that stock is automatically reconciled with suppliers, sales channels or point-of-sale systems.
 - **On-device AI on mobile.** On-device inference via Firebase AI Logic requires desktop
   Chrome 139+ with the Prompt API flags enabled. Mobile Chrome is not supported by the
   current implementation.
@@ -139,19 +135,13 @@ without it being independently verified:
 
 ---
 
-## Planned improvements for Kiroween 2026
+## Final release scope (4 December 2026)
 
-The following are improvements to be built on top of the existing foundation. They are
-**not yet implemented** and must not be described as existing functionality until verified:
-
-- Fix the Firebase in-cloud model name (`gemini-3.5-flash-lite` → correct current name).
-- Configure Firebase App Check with a reCAPTCHA Enterprise site key for the deployed
-  Netlify hostname.
-- Add split-payment cloud sync columns to the Supabase `payments` table and mapping.
-- Fix the trailing comma SQL syntax error in `20261114_document_intelligence.sql`.
-- Set `siteUrl` in `supabase-config.js` to the final deployment hostname.
-- Record and publish the competition demo video.
-- Rebranding all user-facing surfaces from WELLCOME HYBRID to WELLCOME TRANS.
+The current release is a stabilization and polish pass over the existing WELLCOME HYBRID
+foundation, not a new feature phase. Preserve the approved voice-recording layout, shared
+Supabase architecture, business evidence model, inventory ledger and finance disclosures.
+The remaining work is deployment to the existing TRANS site, live smoke testing, demo
+recording and submission.
 
 ---
 
@@ -163,8 +153,10 @@ The following are improvements to be built on top of the existing foundation. Th
    state what it is and what it is not. Do not imply verification that has not occurred.
 3. **User controls the match.** No payment, order link or reconciliation match is applied
    automatically. The user always confirms before data changes.
-4. **Local data is never discarded.** On cloud hydration, the local copy is preserved and
-   merged. Cloud is authoritative for matching IDs; local-only records are uploaded, not
-   deleted.
+4. **Local data is never silently discarded.** For core business records, cloud values win
+   on matching IDs and genuinely device-only records are imported. Voice-note history is a
+   deliberate exception: the cloud list is authoritative so a note deleted on one device is
+   not resurrected from another device's stale cache. Only explicitly pending local uploads
+   are preserved for retry.
 5. **Business isolation is absolute.** Every record is scoped to a business UUID enforced
    by Supabase Row Level Security. No query may read or write across business boundaries.

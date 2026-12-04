@@ -631,7 +631,7 @@ button,a,input,select,textarea{touch-action:manipulation;}
 tbody tr{transition:background .15s ease}tbody tr:hover{background:var(--brand-accent-soft)}
 .avatar[role=button]{transition:transform .15s ease,box-shadow .2s ease}.avatar[role=button]:hover{transform:scale(1.08);box-shadow:0 0 0 3px var(--brand-accent-soft)}
 :where(button,a,summary,[role=button],input,select):focus-visible{outline:2px solid var(--brand-primary);outline-offset:2px}
-.dashboard>*{animation:viewIn .28s ease both}
+.dashboard>.page-head{animation:viewIn .22s ease both}
 @keyframes viewIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 dialog.app-dialog[open]{animation:dialogIn .22s ease both}
 dialog.app-dialog[open]::backdrop{animation:fadeIn .22s ease both}
@@ -683,4 +683,117 @@ dialog.app-dialog[open]::backdrop{animation:fadeIn .22s ease both}
   color: var(--muted, #64748b);
   font-size: 0.72rem;
   line-height: 1.4;
+}
+
+/* Voice notes inside AI Assistance */
+.voice-note-panel{border:1px solid var(--border);border-radius:17px;padding:18px;margin:18px 0;background:var(--bg);}
+.voice-note-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;}
+.voice-note-heading h3{font-size:19px;margin:4px 0 5px;}
+.voice-note-heading p{font-size:12px;line-height:1.65;color:var(--text-secondary);max-width:650px;}
+.voice-note-badge{border-radius:999px;padding:6px 10px;background:var(--brand-accent-soft);color:var(--brand-primary);font-size:10px;font-weight:800;}
+.voice-note-controls{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:16px 0 12px;}
+.voice-note-controls button{min-height:40px;}
+.voice-recording-status,.voice-recording-timer{font-size:11px;color:var(--text-secondary);}
+.voice-recording-timer{font-variant-numeric:tabular-nums;font-weight:800;color:var(--text-primary);}
+#voiceNotePlayback{display:block;width:100%;height:38px;margin:10px 0;}
+.voice-transcript-label{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:12px;font-weight:750;margin:14px 0 7px;}
+.voice-transcript-label span{font-size:10px;color:var(--text-secondary);font-weight:500;text-align:right;}
+#voiceNoteTranscript{display:block;width:100%;min-height:120px;resize:vertical;border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface);color:var(--text-primary);font:inherit;font-size:13px;line-height:1.65;}
+.voice-note-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;}
+.voice-note-footnote{font-size:10px;line-height:1.6;color:var(--text-secondary);margin-top:10px;}
+.voice-note-error{margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(220,38,38,.08);color:var(--danger);font-size:11px;line-height:1.5;}
+@media(max-width:560px){.voice-note-panel{padding:14px}.voice-note-heading{gap:8px}.voice-note-controls{align-items:stretch}.voice-note-controls button{flex:1 1 42%}.voice-recording-status{flex:1 1 65%}.voice-transcript-label{align-items:flex-start;flex-direction:column;gap:4px}.voice-transcript-label span{text-align:left}}
+
+
+/* Voice-first AI assistant layout and recording-state controls. */
+.voice-capture-primary{margin:0 0 22px;padding:clamp(18px,2.5vw,26px);border:1px solid color-mix(in srgb,var(--brand-primary) 28%,var(--border));background:linear-gradient(135deg,var(--brand-accent-soft),var(--bg) 65%);box-shadow:var(--shadow-sm)}
+.voice-capture-primary .voice-note-heading h3{font-size:clamp(21px,2.5vw,27px);letter-spacing:-.5px}
+.voice-capture-primary .voice-note-heading p{font-size:13px;max-width:720px}
+.voice-capture-primary .voice-note-controls{margin:20px 0 14px}
+.voice-capture-primary #voiceRecordStart{min-height:48px;padding-inline:22px}
+#voiceRecordStop[hidden],#voiceRecordStart[hidden],#voiceAskStop[hidden],#voiceAskStart[hidden]{display:none!important}
+.voice-capture-primary .voice-history-dropdown{margin-top:16px;border-top:1px solid var(--border);padding-top:10px}
+.voice-history-dropdown>summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;font-size:12px;font-weight:800}
+.voice-history-dropdown>summary::-webkit-details-marker{display:none}
+.voice-history-dropdown>summary:after{content:'⌄';font-size:18px;color:var(--brand-primary);margin-left:2px}
+.voice-history-dropdown[open]>summary:after{content:'⌃'}
+.voice-history-dropdown>summary small{margin-left:auto;color:var(--text-secondary);font-weight:500}
+.voice-history-list{display:grid;gap:7px;margin-top:10px}
+.voice-history-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.voice-history-item>div{display:grid;gap:4px;min-width:0}
+.voice-history-item strong{font-size:11px}
+.voice-history-item small{font-size:10px;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere}
+.voice-history-delete{width:40px;height:40px;min-width:40px;min-height:40px;flex:0 0 40px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--danger);cursor:pointer}
+.voice-history-empty{font-size:11px;padding:8px}
+.assistant-intro{align-items:center}
+.assistant-history-dropdown{margin:0 0 14px;border:1px solid var(--border);border-radius:12px;background:var(--bg);overflow:hidden}
+.assistant-history-dropdown>summary{min-height:43px;padding:10px 14px}
+.assistant-history-dropdown>summary:after{content:'⌄';font-size:18px;color:var(--brand-primary);margin-left:4px}
+.assistant-history-dropdown[open]>summary:after{content:'⌃'}
+.voice-ask-controls{display:flex;align-items:center;gap:5px;align-self:center}
+.voice-ask-button{width:40px;height:40px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--brand-primary);font-size:16px;cursor:pointer}
+.voice-ask-stop{color:var(--danger)}
+.voice-ask-controls small{font-size:9px;color:var(--text-secondary);white-space:nowrap}
+@media(max-width:560px){.voice-capture-primary{padding:15px}.voice-capture-primary .voice-note-heading{flex-direction:column}.voice-capture-primary .voice-note-controls{display:grid;grid-template-columns:1fr 1fr}.voice-capture-primary .voice-recording-status{grid-column:1/-1}.voice-ask-controls small{display:none}.voice-ask-button{width:40px;height:40px}}
+
+
+/* Voice activity analysis acknowledgement and result panel */
+.voice-analysis-result{margin:14px 0;padding:14px;border:1px solid var(--border-color, #d8dee8);border-radius:12px;background:var(--surface-soft, rgba(127,127,127,.07));}
+.voice-analysis-result[hidden]{display:none!important;}
+.voice-analysis-result h4{margin:0 0 6px;font-size:1rem;}
+.voice-analysis-result .voice-analysis-status{margin:0 0 10px;font-weight:600;}
+.voice-analysis-result pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.55;}
+
+/* Clear live microphone feedback in the AI chat composer */
+.voice-ask-controls{gap:8px}
+.voice-ask-status{display:inline-flex;align-items:center;gap:6px;min-width:92px}
+.voice-live-dot{width:8px;height:8px;border-radius:50%;background:var(--text-secondary);display:inline-block;flex:0 0 8px}
+.voice-ask-status.is-recording{color:var(--danger);font-weight:800}
+.voice-ask-status.is-recording .voice-live-dot{background:#dc2626;animation:wellcomeVoicePulse 1s ease-in-out infinite}
+.voice-ask-status.is-processing .voice-live-dot{background:#d97706;animation:wellcomeVoicePulse 1.1s ease-in-out infinite}
+.voice-ask-timer{font-size:10px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--text-primary);white-space:nowrap}
+@keyframes wellcomeVoicePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(1.45)}}
+
+@media(max-width:560px){.voice-ask-controls .voice-ask-status{display:inline-flex!important}.voice-ask-controls .voice-ask-status-text{display:inline!important}}
+
+/* Clear product-match decision dialog */
+.inventory-choice-dialog{width:min(520px,calc(100% - 28px))}.duplicate-product-summary{display:flex;align-items:center;gap:13px;padding:15px;border:1px solid var(--border);border-radius:13px;background:var(--bg)}.duplicate-product-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;background:var(--brand-accent-soft);color:var(--brand-dark);font-size:22px}.duplicate-product-summary strong{display:block;font-size:14px;color:var(--text-primary)}.duplicate-product-summary small{display:block;margin-top:4px;color:var(--text-secondary);font-size:11px}.duplicate-product-detail{line-height:1.6}.duplicate-actions{flex-wrap:wrap}.duplicate-actions button{min-height:42px}
+
+/* Saved business-activity voice evidence */
+.voice-history-item{flex-wrap:wrap;align-items:center}
+.voice-history-copy{flex:1 1 220px}
+.voice-audio-state{font-size:10px;color:var(--text-secondary)}
+.voice-history-player{flex:1 1 100%;min-width:0;padding-top:6px}
+.voice-history-player audio{display:block;width:100%;max-width:100%;min-height:40px}
+.voice-history-play{white-space:nowrap;min-height:40px;padding-inline:12px}
+
+
+/* Voice recording layout refinement: clear status placement on desktop and mobile. */
+.voice-capture-primary .voice-note-controls{display:grid;grid-template-columns:minmax(180px,auto) minmax(0,1fr) auto;align-items:center;gap:10px 14px;padding:12px 14px;border:1px solid var(--border);border-radius:13px;background:var(--surface);}
+.voice-capture-primary .voice-note-controls #voiceRecordStart,.voice-capture-primary .voice-note-controls #voiceRecordStop{min-width:180px;justify-self:start;}
+.voice-capture-primary .voice-recording-status{min-width:0;line-height:1.5;font-size:12px;overflow-wrap:anywhere;}
+.voice-capture-primary .voice-recording-timer{justify-self:end;padding:7px 10px;border-radius:8px;background:var(--bg);font-size:12px;}
+.voice-capture-primary .voice-transcript-label{align-items:flex-start;flex-wrap:wrap;line-height:1.5;}
+.voice-capture-primary .voice-transcript-label span{max-width:100%;overflow-wrap:anywhere;}
+.ai-composer{grid-template-columns:minmax(0,1fr) 48px;}
+.ai-composer>#assistantQuestion{grid-column:1;grid-row:1;min-width:0;}
+.ai-composer>.primary-button{grid-column:2;grid-row:1;}
+.ai-composer>.voice-ask-controls{grid-column:1/-1;grid-row:2;justify-self:start;align-self:center;display:flex;flex-wrap:wrap;gap:9px;padding:7px 9px;border:1px solid var(--border);border-radius:11px;background:var(--bg);max-width:100%;}
+.ai-composer .voice-ask-status{min-width:0;max-width:min(100%,420px);font-size:11px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;}
+.ai-composer .voice-ask-controls small{font-size:11px;white-space:normal;}
+.ai-composer .voice-ask-timer{font-size:11px;padding:4px 7px;border-radius:7px;background:var(--surface);}
+.ai-composer>.composer-hint{grid-column:1/-1;grid-row:3;}
+@media(max-width:760px){
+ .voice-capture-primary .voice-note-controls{grid-template-columns:minmax(0,1fr) auto;gap:9px;padding:10px;}
+ .voice-capture-primary .voice-note-controls #voiceRecordStart,.voice-capture-primary .voice-note-controls #voiceRecordStop{grid-column:1/-1;width:100%;min-width:0;}
+ .voice-capture-primary .voice-recording-status{grid-column:1;grid-row:2;font-size:11px;}
+ .voice-capture-primary .voice-recording-timer{grid-column:2;grid-row:2;}
+ .ai-composer>.voice-ask-controls{width:100%;align-items:center;}
+ .ai-composer .voice-ask-status{flex:1 1 150px;}
+ .ai-composer .voice-ask-controls small{display:inline;}
+}
+@media(max-width:380px){
+ .ai-composer>.voice-ask-controls{gap:6px;padding:6px;}
+ .ai-composer .voice-ask-status{flex-basis:110px;font-size:10px;}
+ .voice-ask-button{width:36px;height:36px;}
 }

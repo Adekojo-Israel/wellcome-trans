@@ -1,37 +1,11 @@
-# WELLCOME cloud profile and AI history setup
+# Historical WELLCOME cloud profile and AI history setup note
 
-This update adds cross-device storage for workspace profile details and AI conversation history. It also makes the existing cloud copy authoritative for records with matching IDs; device-only records are still imported during first sync.
+This document is retained for project history. **Do not follow its old migration instructions against the current shared Supabase project.**
 
-## Required one-time Supabase migration
+The historical migration `supabase/migrations/20261115_cloud_profiles_and_assistant_chats.sql` refers to the plural Storage bucket `wellcome-profile-images`. The owner has verified that the existing shared project uses `wellcome-profile-image` (singular). The current TRANS client now uses the singular bucket.
 
-1. Open the WELLCOME project in Supabase.
-2. Open **SQL Editor** and create a new query.
-3. Copy the complete contents of `supabase/migrations/20261115_cloud_profiles_and_assistant_chats.sql` into the query.
-4. Run it once and confirm Supabase reports success.
-5. Reload WELLCOME and sign in with the same account.
+The current release requires no database migration, bucket creation, RLS change or SQL execution. Keep the existing `wellcome_profiles` and `assistant_chats` data and the existing shared Supabase project.
 
-The migration creates:
-- `wellcome_profiles` for owner name and private profile-image path;
-- `assistant_chats` for per-user, per-business conversation history;
-- the private `wellcome-profile-images` Storage bucket and access policy.
+The app stores profile details in `wellcome_profiles`, AI chat history in `assistant_chats`, and profile images in the existing private profile-image bucket. Real cross-device profile image behaviour still requires an authenticated live check after deployment.
 
-The migration uses the existing `businesses`, `business_memberships`, and `is_business_member()` objects from the WELLCOME database foundation. It does not create a new business or change Gemini configuration.
-
-## What syncs after the migration
-
-- Business name and currency are read from and saved to `businesses`.
-- Owner name and profile-image path are stored in `wellcome_profiles`.
-- Profile images are uploaded to private Supabase Storage and opened using signed URLs.
-- AI chat titles, messages, and original creation order are stored in `assistant_chats`.
-- Customers, orders, payments, and expenses continue using their existing cloud tables.
-
-## Verification still required
-
-Test with the same account on two separate devices/browsers:
-1. Save a business name, owner name, and profile picture on device A.
-2. Create and rename an AI conversation on device A.
-3. Sign into the same account on device B.
-4. Confirm the profile, business name, and conversation history load.
-5. Add one test customer/order/payment/expense and confirm it appears on both devices after reload.
-
-Do not treat this migration as applied until it has been run successfully in the Supabase SQL Editor. Real cross-device sync also requires a successful signed-in test.
+For current deployment steps, use `DEPLOY-TRANS-NETLIFY-NOTES.txt`.

@@ -96,7 +96,7 @@ user's membership. The `assertId()` function in `cloud-sync.js` rejects any reco
 
 Evidence files are stored in the private `wellcome-evidence` Supabase Storage bucket under
 the path `<business_id>/<record_id>/<safe_filename>`. Profile images are stored in the
-private `wellcome-profile-images` bucket under `<business_id>/<user_id>/profile.<ext>`.
+private `wellcome-profile-image` bucket (singular) under `<business_id>/<user_id>/profile.<ext>`.
 
 Storage policies verify that the first path segment matches a `business_id` for which the
 authenticated user has membership. Files are downloaded via the authenticated Supabase
@@ -301,10 +301,10 @@ Before applying any migration:
 4. Do not run migrations against the production database from this repository's automated
    tests or deployment pipelines without explicit authorisation.
 
-**Known issue:** `supabase/migrations/20261114_document_intelligence.sql` contains a
-trailing comma syntax error in the `CREATE TABLE evidence_extractions` statement. This
-migration will fail and must be corrected before it is run. Do not attempt to work around
-the error by running partial SQL manually.
+The previously reported trailing comma in `20261114_document_intelligence.sql` has been
+removed from the current source. This does not mean the migration should be re-run against
+the already-configured shared production project. The current final source deployment is a
+static-site update and requires no SQL execution.
 
 ---
 

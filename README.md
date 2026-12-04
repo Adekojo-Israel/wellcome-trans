@@ -6,7 +6,7 @@ WELLCOME TRANS is a transaction intelligence and financial investigation workspa
 
 **Technical lineage disclosure:** This competition archive is based on the existing WELLCOME HYBRID vanilla JavaScript application. It retains that application's business-management, evidence, reconciliation and hybrid-AI foundations, with TRANS-specific positioning and transaction-investigation work added. It is not represented as a wholly new codebase. Confirm the actual repository creation and commit history before making any claim that the project was created during the Kiroween submission period.
 
-> **Status note:** This repository is a competition copy. The original WELLCOME application and its Supabase project are not replaced. Firebase App Check cannot be used until a reCAPTCHA Enterprise site key is registered for the final deployment hostname and configured below. Live Firebase, Supabase, cross-device, mobile and on-device tests must be completed on the deployed site before claiming those results.
+> **Release note:** This is the WELLCOME TRANS competition copy, based on the WELLCOME HYBRID foundation. It uses the existing TRANS Netlify site (`https://wellcome-trans.netlify.app/`) and the existing shared Supabase project. Do not create a replacement site, change the shared database, or run historical SQL scripts for this final source update. A reCAPTCHA Enterprise site key is present in `scripts/firebase-config.js`; its allowed-hostname configuration and Firebase App Check enforcement must still be confirmed in the Google/Firebase consoles. Local automated tests do not replace live browser and two-device checks.
 
 ## Problem
 
@@ -60,14 +60,12 @@ On-device inference is not guaranteed. Firebase's current web guidance requires 
 
 ## App Check / reCAPTCHA Enterprise setup
 
-The repository intentionally does **not** contain a reCAPTCHA site key. A key is specific to the production hostname and must be configured by the project owner.
+The current source already contains a public `appCheckSiteKey` in `scripts/firebase-config.js`. Do not replace it or create another key as part of this code-only release unless the project owner confirms the current key is not restricted to `wellcome-trans.netlify.app`.
 
-1. Deploy this competition copy to its own Netlify site and record the final `*.netlify.app` hostname.
-2. In the correct Google Cloud project, enable the reCAPTCHA Enterprise API and create a **Web** score-based key restricted to that hostname. Do not add localhost to the production key.
-3. In Firebase Console → App Check, register this Firebase web app with the reCAPTCHA Enterprise provider and the same site key.
-4. In `scripts/firebase-config.js`, set `appCheckSiteKey` to that public site key.
-5. Confirm Firebase AI Logic App Check metrics and enforcement configuration in Firebase Console. Do not disable enforcement to make a failed request pass.
-6. Redeploy and test a real Firebase AI Logic request. The client code obtains a token and records that it was obtained, but successful token acquisition alone does not prove server-side enforcement is configured correctly.
+1. In Google Cloud reCAPTCHA Enterprise, confirm the configured Web key allows `wellcome-trans.netlify.app`.
+2. In Firebase Console → App Check, confirm this Firebase web app uses the same reCAPTCHA Enterprise key.
+3. Confirm Firebase AI Logic App Check metrics and enforcement configuration. Do not disable enforcement to make a failed request pass.
+4. After deployment, make one real Firebase AI Logic request and check the reported inference source. A client token acquisition alone does not prove server-side enforcement is configured correctly.
 
 The Firebase web API key is a public project identifier, not a reCAPTCHA key and not a private service credential.
 
@@ -79,7 +77,7 @@ The app continues to use the existing Supabase project configured in `scripts/su
 - Do not publish a service-role key, database password or provider secret.
 - Review the included migrations and the actual production schema before applying anything. This repository does not automatically apply SQL migrations.
 - Do not run the included SQL against production without a separate backup, schema review and explicit authorization.
-- Update `siteUrl` in `scripts/supabase-config.js` to the competition hostname and configure the matching Supabase Auth redirect allow-list before testing email links.
+- `scripts/supabase-config.js` already points to `https://wellcome-trans.netlify.app/`. Keep it unchanged for this release. Confirm that this exact URL and its `/**` redirect pattern are allowed in Supabase Auth; do not remove the Original WELLCOME or WELLCOME HYBRID redirect URLs.
 
 ## Run locally
 
@@ -96,14 +94,14 @@ Then open `http://localhost:8000`. Firebase App Check's production reCAPTCHA key
 ## Configuration
 
 - `scripts/supabase-config.js`: Supabase project URL, publishable key and deployed `siteUrl`.
-- `scripts/firebase-config.js`: Firebase public web configuration and deployment-specific reCAPTCHA Enterprise site key.
+- `scripts/firebase-config.js`: Firebase public web configuration and the configured public reCAPTCHA Enterprise site key for the current deployment.
 - Supabase Edge Function secrets (Gemini/Groq and any other provider credentials) remain server-side in Supabase.
 
 Never put service-role keys, service-account JSON, private API keys, database passwords or customer exports in this repository.
 
-## Deploy to Netlify
+## Deploy the final TRANS update
 
-Deploy this repository as a **new** Netlify site. Do not connect it to or overwrite the existing WELLCOME production site. The publish directory is the repository root; no build command is required. After obtaining the final hostname, complete the App Check and Supabase redirect setup above, then test the hosted site itself.
+Update the existing GitHub repository `Adekojo-Israel/wellcome-trans` and deploy through its already-connected Netlify site, `https://wellcome-trans.netlify.app/`. Do not create another Netlify site and do not connect this repository to the Original WELLCOME or WELLCOME HYBRID sites. The publish directory is the repository root (`.`); no build command is required. Keep the current Supabase project, Firebase project, Auth redirects and existing storage buckets. This code update does not require a database migration.
 
 ## Testing
 
@@ -113,9 +111,8 @@ Run the included source-level checks from the repository root:
 bash tests/run-phase4-checks.sh
 bash tests/test-ai-resilience-source.sh
 bash tests/test-split-payment-source.sh
-node --test tests/hybrid-ai-source.test.js
+node --test tests/*.test.js
 node tests/test-ai-fallback-runtime.js
-node --test tests/finance-intelligence.test.js
 ```
 
 These are source-level and local runtime tests. They do **not** prove live Supabase authentication, cross-device synchronization, Firebase App Check enforcement, Firebase cloud inference, on-device inference, offline recovery or mobile-browser operation. See `IMPLEMENTATION-STATUS.md` for the audit and current verification status.
@@ -137,3 +134,8 @@ YouTube demo: **ADD PUBLIC DEMO URL AFTER RECORDING AND REVIEW**
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+
+## Current workspace capabilities
+
+WELLCOME TRANS includes a business-scoped product catalogue and stock ledger (products and stock movements), transaction records, evidence files, and voice-first business activity capture. Business-activity voice notes preserve an editable transcript and original audio recording; the recording is stored in the existing private Supabase evidence bucket when cloud access is available. Voice recordings and transcripts are supporting records, not independent proof that a payment or transaction occurred.

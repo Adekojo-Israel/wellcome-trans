@@ -37,7 +37,7 @@ with a Supabase Edge Function fallback.
 │   │   ├── 20261114_cloud_record_sync.sql
 │   │   ├── 20261114_transaction_dates_and_audit_events.sql
 │   │   ├── 20261114_business_record_audit_triggers.sql
-│   │   ├── 20261114_document_intelligence.sql   # BUG: trailing comma — fix before running
+│   │   ├── 20261114_document_intelligence.sql   # Document extraction metadata/RLS
 │   │   ├── 20261114_evidence_link_updates.sql
 │   │   └── 20261115_cloud_profiles_and_assistant_chats.sql
 │   └── functions/
@@ -170,6 +170,8 @@ Core tables (all RLS-enabled, all scoped by `business_id`):
 | `payments` | Payment records with `transaction_date`, `method`, `reference`, `status` |
 | `expenses` | Expense records with `expense_date`, `category`, `amount` |
 | `evidence_documents` | Evidence metadata: `storage_path`, `mime_type`, `link_type`, `link_id` |
+| `products` / `stock_movements` | Business-scoped product catalogue and auditable stock ledger |
+| `wellcome_workspace_records` | Additive JSONB collections for credits, refunds, event histories, voice-note metadata and workspace settings |
 | `evidence_extractions` | OCR + AI extraction results per document, upserted on analyse |
 | `audit_events` | Append-only audit trail; INSERT via database trigger only |
 | `wellcome_profiles` | Per-user business profile: owner name, profile image path |
@@ -199,13 +201,15 @@ Exposes `window.WELLCOME_CLOUD` with:
 - `listEvidence()` / `uploadEvidence()` / `downloadEvidence()` / `deleteEvidence()` /
   `updateEvidenceLink()` — Supabase Storage + `evidence_documents` table operations.
 - `loadWorkspaceProfile()` / `saveWorkspaceProfile()` / `uploadProfileImage()` — profile
-  sync with `wellcome_profiles` and the `wellcome-profile-images` Storage bucket.
+  sync with `wellcome_profiles` and the existing `wellcome-profile-image` Storage bucket
+  (singular). Do not create or target a second plural bucket.
 - `loadAssistantChats()` / `saveAssistantChats()` / `deleteAssistantChat()` — chat sync
   with `assistant_chats`.
 
-**Known gap:** Split-payment fields (`isSplitParent`, `parentPaymentId`, `splitRemainder`,
-`allocatedAmount`) are stored in `localStorage` but are not mapped in `rowsFor('payments')`
-and have no corresponding columns in the cloud schema. They do not survive cross-device sync.
+**Split-payment cloud mapping:** `parentPaymentId`, `allocatedAmount`, `splitRemainder`,
+`splitAt` and `splitHistoryUpdatedAt` are mapped by `rowsFor('payments')` to the additive
+columns in the existing shared `payments` table. Preserve this mapping and its regression
+test. Do not re-run the migration on the already-updated shared project.
 
 ### Edge Function (`smart-function`)
 
@@ -264,9 +268,10 @@ successful `getToken()` on the client does not prove server-side enforcement is 
 the Ask button's click handler (before any `await`) to satisfy Chrome's transient user
 activation requirement.
 
-**Known issue:** The `inCloudParams.model` value is `"gemini-3.5-flash-lite"`. This model
-name is not a currently documented Google AI identifier. It must be corrected to the current
-supported model name before the cloud inference path can be used.
+**Configured cloud model:** The source currently configures `gemini-3.5-flash-lite`.
+Do not change this identifier based on an old audit note; verify against current Firebase AI
+Logic documentation and a live request before changing model configuration. App Check
+console enforcement remains a separate deployment-side verification.
 
 **Inference chain in `app.js`:**
 1. `window.WELLCOME_HYBRID_AI.prepareOnDeviceModel()` — called synchronously on Ask click.
@@ -384,12 +389,16 @@ on Windows PowerShell.
 
 ---
 
-## Known bugs (architecture-level)
+## Current maintenance notes
 
-| ID | File | Description |
-|---|---|---|
-| B1 | `supabase/migrations/20261114_document_intelligence.sql` | Trailing comma after last column in `CREATE TABLE evidence_extractions`. Migration will fail. |
-| B2 | `scripts/firebase-ai.js` | `inCloudParams.model: "gemini-3.5-flash-lite"` — not a valid model name. Cloud inference path will error once App Check is configured. |
-| B3 | `scripts/supabase-config.js` | `siteUrl: ""` — email redirect links will use `window.location.href` at signup time. Must be set after deployment. |
-| B4 | `scripts/cloud-sync.js` + schema | Split-payment fields (`isSplitParent`, `parentPaymentId`, `splitRemainder`, `allocatedAmount`) not in cloud schema or sync mapping. Lost on cross-device sync. |
-| B5 | `styles/app.js` | Orphaned prototype file. Not loaded. Must not be edited as if it were the active application. |
+- `styles/app.js` is an older, stripped-down prototype and is not referenced by `index.html`.
+  Do not load it or treat it as the active application. It is retained for historical context.
+- The active profile-image client uses the verified singular Storage bucket `wellcome-profile-image`.
+- Split-payment cloud mapping is implemented; preserve the five mapped fields and tests.
+- The document-intelligence migration no longer has the previously reported trailing comma.
+- `scripts/supabase-config.js` already points to the existing TRANS site. Do not replace it
+  with a new hostname as part of routine source updates.
+
+## Voice recording evidence (4 Dec 2026)
+
+Business-activity voice notes retain both the editable transcript and the original MediaRecorder audio. Audio blobs are cached in the existing IndexedDB evidence store for offline recovery and uploaded to the existing private `wellcome-evidence` Supabase Storage bucket under `<business_id>/voice-notes/<note_id>/`. The `voice_notes` auxiliary JSONB record stores transcript, timestamp, MIME type, byte size and private Storage path; raw audio bytes must never be placed in localStorage or JSONB. Playback downloads through the authenticated Supabase client. Chat-question recordings are transient input and are not automatically added to business activity history. Failed cloud uploads remain explicitly marked as local/pending and are retried during authenticated workspace hydration.

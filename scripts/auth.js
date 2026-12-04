@@ -286,7 +286,16 @@
       const { error: signOutError } = await client.auth.signOut();
       if (signOutError) throw signOutError;
     } catch (signOutError) {
-      window.alert(signOutError.message || 'Could not sign out. Please try again.');
+      // Keep errors inside the app's consistent, accessible notification UI.
+      const notice = document.getElementById('toast');
+      if (notice) {
+        notice.textContent = 'We could not sign you out. Check your connection and try again.';
+        notice.classList.add('show');
+        window.clearTimeout(notice._wellcomeTimer);
+        notice._wellcomeTimer = window.setTimeout(() => notice.classList.remove('show'), 3800);
+      } else {
+        showMessage('We could not sign you out. Check your connection and try again.', 'error');
+      }
       signOut.disabled = false;
       signOut.innerHTML = originalMarkup;
     }

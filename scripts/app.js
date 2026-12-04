@@ -12,7 +12,7 @@
   const storageKey = key => `wellcome:${storageScope}:${key}`;
   const read = (key, fallback = []) => { try { const v = JSON.parse(localStorage.getItem(storageKey(key))); return Array.isArray(fallback) ? (Array.isArray(v) ? v : fallback) : (v ?? fallback); } catch (_) { return fallback; } };
   const defaultSettings = () => ({ businessName: 'My business', ownerName: '', profileImageDataUrl: '', currency: 'NGN', customExpenseCategories: [], sidebarItems: null });
-  const state = { customers: read('customers'), orders: read('orders'), payments: read('payments'), expenses: read('expenses'), evidence: read('evidence'), customerCredits: read('customerCredits'), refunds: read('refunds'), paymentEvents: read('paymentEvents'), evidenceEvents: read('evidenceEvents'), orderEvents: read('orderEvents'), settings: read('settings', defaultSettings()), auditEvents: [], auditLoading: false, auditError: '', view: 'overview', dateFrom: '', dateTo: '' };
+  const state = { customers: read('customers'), orders: read('orders'), payments: read('payments'), expenses: read('expenses'), evidence: read('evidence'), customerCredits: read('customerCredits'), refunds: read('refunds'), paymentEvents: read('paymentEvents'), evidenceEvents: read('evidenceEvents'), orderEvents: read('orderEvents'), settings: read('settings', defaultSettings()), voice_notes: (() => { try { return JSON.parse(localStorage.getItem(`wellcome:${storageScope}:voice_notes`) || '[]'); } catch (_) { return []; } })(), auditEvents: [], auditLoading: false, auditError: '', view: 'overview', dateFrom: '', dateTo: '' };
   const persist = key => { try { localStorage.setItem(storageKey(key), JSON.stringify(state[key])); } catch (_) { toast('Storage is unavailable in this browser.'); } if (window.WELLCOME_CLOUD?.ready) window.WELLCOME_CLOUD.sync(key, state[key], state.customers, state.orders); }
   window.addEventListener('wellcome:cloud-sync-error', event => toast(event.detail?.message || 'Cloud sync needs attention. Your local copy is preserved.'));
 
@@ -40,6 +40,7 @@
     state.paymentEvents = read('paymentEvents');
     state.evidenceEvents = read('evidenceEvents');
     state.orderEvents = read('orderEvents');
+    state.voice_notes = read('voice_notes');
     state.settings = read('settings', { ...defaultSettings(), businessName: event.detail?.business?.name || 'My business' });
     loadAssistantChats();
     // Fresh sign-in always opens Overview; a page refresh returns to the page the user was on.
@@ -52,7 +53,7 @@
     try {
       const result = await window.WELLCOME_CLOUD?.hydrate(state, event.detail.business);
       if (result) {
-        ['customers','orders','payments','expenses'].forEach(key => { try { localStorage.setItem(storageKey(key), JSON.stringify(state[key])); } catch (_) {} });
+        ['customers','orders','payments','expenses','customerCredits','refunds','paymentEvents','evidenceEvents','orderEvents','settings','voice_notes'].forEach(key => { try { localStorage.setItem(storageKey(key), JSON.stringify(state[key] ?? [])); } catch (_) {} });
         const localProfile = { ...state.settings };
         let cloudProfile = null;
         try { cloudProfile = await window.WELLCOME_CLOUD.loadWorkspaceProfile(); }
@@ -110,13 +111,29 @@
           state.evidence = [...byId.values()].sort((a,b) => String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
           try { localStorage.setItem(storageKey('evidence'), JSON.stringify(state.evidence)); } catch (_) {}
         }
+        // Migrate browser-cached voice recordings to the existing private evidence bucket.
+        for (const note of (state.voice_notes || [])) {
+          if (note.storagePath || !note.hasAudio) continue;
+          const audioBlob = await getEvidenceBlob(note.id).catch(() => null);
+          if (!audioBlob) continue;
+          try {
+            const uploaded = await window.WELLCOME_CLOUD.uploadVoiceNoteAudio(audioBlob, note);
+            Object.assign(note, uploaded); note.cloudSyncPending = false;
+            await window.WELLCOME_CLOUD.syncCollection('voice_notes', state.voice_notes);
+            try { localStorage.setItem(storageKey('voice_notes'), JSON.stringify(state.voice_notes)); } catch (_) {}
+          } catch (voiceMigrationError) { console.warn('[WELLCOME] Existing voice recording remains local; cloud migration pending:', voiceMigrationError); }
+        }
       }
     } catch (error) {
       console.error('[WELLCOME] Cloud data initialisation failed:', error);
       toast(error.message || 'Could not load cloud records. Your local data remains available.');
     }
     render();
+    if (window.WELLCOME_CLOUD?.ready) startVoiceNotesRefresh();
     if (state.view === 'audit') loadAuditTrail();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.view === 'assistant') refreshVoiceNotesFromCloud();
   });
   function toast(message) { const el = $('#toast'); if (!el) return; el.textContent = message; el.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove('show'), 2600); }
   const now = () => new Date().toISOString();
@@ -162,13 +179,14 @@
     order.status = received >= Number(order.amount) ? 'paid' : received > 0 ? 'partially_paid' : 'pending';
   }
   
-const allowedViewNames = ['overview','orders','payments','customers','expenses','evidence','audit','finance','intelligence','assistant','settings'];
+const allowedViewNames = ['overview','orders','inventory','payments','customers','expenses','evidence','audit','finance','intelligence','assistant','settings'];
 const initialRoute = (() => { try { return decodeURIComponent(location.hash.slice(1)); } catch (_) { return ''; } })();
 let routeReady = false;
 function setView(view) {
   const allowed = [
     'overview',
     'orders',
+    'inventory',
     'payments',
     'customers',
     'expenses',
@@ -181,6 +199,7 @@ function setView(view) {
   ];
 
   state.view = allowed.includes(view) ? view : 'overview';
+  if (state.view === 'assistant' && window.WELLCOME_CLOUD?.ready) queueMicrotask(() => refreshVoiceNotesFromCloud());
   if (routeReady) {
     try { localStorage.setItem('wellcome-last-view', state.view); } catch (_) {}
     if (location.hash !== `#${state.view}`) { try { history.replaceState(null, '', `#${state.view}`); } catch (_) { location.hash = state.view; } }
@@ -1028,6 +1047,23 @@ function deleteAssistantChat(chatId) {
     toast('Conversation deleted.');
   });
 }
+function renderVoiceHistoryMarkup(notes) {
+  return notes.length
+    ? notes.slice(0, 8).map(note => `
+      <article class="voice-history-item" data-voice-note-id="${esc(note.id)}">
+        <div class="voice-history-copy"><strong>${esc(note.title || 'Voice note')}</strong><small>${esc(chatStamp(note.at))}${note.durationSeconds ? ` · ${Math.floor(note.durationSeconds/60)}:${String(note.durationSeconds%60).padStart(2,'0')}` : ''} · ${esc(note.transcript.slice(0, 105) || 'No transcript available')}${note.transcript.length > 105 ? '…' : ''}</small><span class="voice-audio-state">${note.cloudSyncPending ? 'Cloud backup pending' : note.storagePath ? 'Cloud audio saved' : note.hasAudio ? 'Audio saved on this device' : 'Transcript only'}</span></div>
+        ${note.hasAudio || note.storagePath ? `<button type="button" class="small-button voice-history-play" data-action="play-voice-note" data-note-id="${esc(note.id)}">Load recording</button>` : ''}
+        <button type="button" class="voice-history-delete" data-action="delete-voice-note" data-note-id="${esc(note.id)}" aria-label="Delete voice note" title="Delete voice note">🗑</button>
+        <div class="voice-history-player" data-player-for="${esc(note.id)}" hidden></div>
+      </article>`).join('')
+    : '<p class="muted voice-history-empty">Your saved voice notes will appear here.</p>';
+}
+function updateVoiceHistoryUI(notes) {
+  const list = $('.voice-history-list');
+  if (list) list.innerHTML = renderVoiceHistoryMarkup(notes);
+  const summary = $('.voice-history-dropdown > summary small');
+  if (summary) summary.textContent = `${notes.length} saved`;
+}
 function assistantPage() {
   let lastChatDay = '';
   const messages = assistantMessages.map((message, index) => {
@@ -1049,23 +1085,402 @@ function assistantPage() {
       <button type="button" class="assistant-history-delete" data-action="delete-assistant-chat" data-chat-id="${esc(chat.id)}" aria-label="Delete ${esc(chat.title || 'chat')}" title="Delete chat">🗑</button>
     </div>`).join('');
 
+  const savedVoiceNotes = loadVoiceNotes();
+  const voiceHistoryMarkup = renderVoiceHistoryMarkup(savedVoiceNotes);
+
   return pageHead(
     'YOUR BUSINESS PARTNER',
     'WELLCOME AI Assistant',
-    'Ask questions about your business records, evidence and how to use WELLCOME.'
+    'Speak your business activities or ask WELLCOME AI a question.'
   ) + `
-    <section class="panel assistant-workspace">
-      <div class="assistant-intro"><span class="ai-icon">✦</span><div><span class="ai-label">YOUR BUSINESS PARTNER</span><h3>What can I help you understand?</h3><p>Ask about business records, uploaded evidence, or how to use WELLCOME.</p></div><button class="outline-button assistant-new-chat" type="button" data-action="new-assistant-chat">＋ New chat</button></div>
-      <details class="assistant-history-dropdown"><summary><span>Chat history</span><small>${assistantSessions.length} saved chat${assistantSessions.length===1?'':'s'}</small></summary><nav class="assistant-history" aria-label="Saved conversations">${history || '<p class="muted">Your conversations will appear here.</p>'}</nav></details>
-      <div class="assistant-message-region"><div class="assistant-swipe-hint" aria-hidden="true"><span>SWIPE</span><b>↕</b></div><div id="assistantMessages" class="assistant-messages" aria-live="polite" aria-relevant="additions text">
-        ${messages || `<div class="empty-state"><div class="empty-icon">✦</div><h3>Hello! I'm WELLCOME AI.</h3><p>I'm ready to help you understand your business records.</p><p><strong>Try asking:</strong> How much money have I received?</p></div>`}
-        ${assistantBusy ? '<div class="assistant-thinking" role="status"><span class="thinking-dots"><i></i><i></i><i></i></span><span><strong>WELLCOME AI</strong><small>Checking your business records and preparing a response…</small></span></div>' : ''}
-      </div><div class="assistant-scroll-controls" aria-label="Conversation navigation"><button type="button" data-action="assistant-scroll-top" aria-label="Scroll to top" title="Scroll to top">↑</button><button type="button" data-action="assistant-scroll-bottom" aria-label="Scroll to latest message" title="Scroll to latest message">↓</button></div></div>
-      <form id="assistantForm" class="ai-composer"><textarea id="assistantQuestion" name="question" rows="1" maxlength="1200" required placeholder="Message WELLCOME AI…" aria-label="Message WELLCOME AI" ${assistantBusy ? 'disabled' : ''}></textarea><button class="primary-button" type="submit" aria-label="Send message" ${assistantBusy ? 'disabled' : ''}>↑</button><p class="composer-hint">Enter to send · Shift + Enter for a new line</p></form>
-      <p class="muted assistant-disclaimer">AI answers use the business records available in this workspace. Verify important financial decisions against original records.</p>
-    </section>`;
+    <section class="voice-note-panel voice-capture-primary" aria-labelledby="voiceNoteHeading">
+      <div class="voice-note-heading"><div><span class="ai-label">YOUR BUSINESS, HANDS-FREE</span><h3 id="voiceNoteHeading">Record your business activities</h3><p>Just speak naturally. Mention orders, customers, payments, expenses, products or stock. WELLCOME will transcribe your words and organise each activity for review.</p></div><span class="voice-note-badge">Hybrid + offline fallback</span></div>
+      <div class="voice-note-controls">
+        <button type="button" class="primary-button" id="voiceRecordStart">● Start recording</button>
+        <button type="button" class="outline-button" id="voiceRecordStop" hidden>■ Stop recording</button>
+        <span id="voiceRecordingStatus" class="voice-recording-status" role="status">Ready when you are</span>
+        <span id="voiceRecordingTimer" class="voice-recording-timer">00:00</span>
+      </div>
+      <audio id="voiceNotePlayback" controls hidden></audio>
+      <label class="voice-transcript-label" for="voiceNoteTranscript">Your transcript <span id="voiceTranscriptSource">Speech recognition starts on this device when supported.</span></label>
+      <textarea id="voiceNoteTranscript" rows="4" maxlength="12000" placeholder="Your words will appear here. You can correct the transcript before analysis…">${esc(voiceTranscriptDraft)}</textarea>
+      <div class="voice-note-actions"><button type="button" class="secondary-button" id="voiceAnalyseButton" disabled>✦ Analyse and organise activities</button><button type="button" class="text-button" id="voiceClearButton">Clear note</button></div>
+      <p class="voice-note-footnote">Clear information is extracted automatically. Missing or ambiguous details are flagged for your confirmation. Nothing is silently invented or recorded as a completed transaction.</p>
+      <p id="voiceNoteError" class="voice-note-error" role="alert" hidden></p>
+      <section id="voiceAnalysisResult" class="voice-analysis-result" aria-live="polite" ${voiceAnalysisState ? '' : 'hidden'}>
+        <h4>${esc(voiceAnalysisState?.title || '')}</h4>
+        <p class="voice-analysis-status">${esc(voiceAnalysisState?.status || '')}</p>
+        <pre>${esc(voiceAnalysisState?.body || '')}</pre>
+      </section>
+      <details class="voice-history-dropdown"><summary><span>Saved voice notes</span><small>${savedVoiceNotes.length} saved</small></summary><div class="voice-history-list">${voiceHistoryMarkup}</div></details>
+    </section>
+    <div class="assistant-intro"><span class="ai-icon">✦</span><div><span class="ai-label">ASK WELLCOME</span><h3>Chat with your business assistant</h3><p>Ask questions about your business records, uploaded evidence, calculations or how to use WELLCOME.</p></div><button class="outline-button assistant-new-chat" type="button" data-action="new-assistant-chat">＋ New chat</button></div>
+    <details class="assistant-history-dropdown"><summary><span>Chat history</span><small>${assistantSessions.length} saved chat${assistantSessions.length===1?'':'s'}</small></summary><nav class="assistant-history" aria-label="Saved conversations">${history || '<p class="muted">Your conversations will appear here.</p>'}</nav></details>
+    <div class="assistant-message-region"><div class="assistant-swipe-hint" aria-hidden="true"><span>SWIPE</span><b>↕</b></div><div id="assistantMessages" class="assistant-messages" aria-live="polite" aria-relevant="additions text">
+      ${messages || `<div class="empty-state"><div class="empty-icon">✦</div><h3>Hello! I'm WELLCOME AI.</h3><p>I'm ready to help you understand your business records.</p><p><strong>Try asking:</strong> How much money have I received?</p></div>`}
+      ${assistantBusy ? '<div class="assistant-thinking" role="status"><span class="thinking-dots"><i></i><i></i><i></i></span><span><strong>WELLCOME AI</strong><small>Checking your business records and preparing a response…</small></span></div>' : ''}
+    </div><div class="assistant-scroll-controls" aria-label="Conversation navigation"><button type="button" data-action="assistant-scroll-top" aria-label="Scroll to top" title="Scroll to top">↑</button><button type="button" data-action="assistant-scroll-bottom" aria-label="Scroll to latest message" title="Scroll to latest message">↓</button></div></div>
+    <form id="assistantForm" class="ai-composer"><textarea id="assistantQuestion" name="question" rows="1" maxlength="1200" required placeholder="Message WELLCOME AI…" aria-label="Message WELLCOME AI" ${assistantBusy ? 'disabled' : ''}></textarea><div class="voice-ask-controls"><button type="button" id="voiceAskStart" class="voice-ask-button" aria-label="Ask WELLCOME by voice" title="Ask by voice">🎙</button><button type="button" id="voiceAskStop" class="voice-ask-button voice-ask-stop" aria-label="Stop voice question" title="Stop recording" hidden>■</button><small id="voiceAskStatus" class="voice-ask-status" role="status"><span class="voice-live-dot" aria-hidden="true"></span><span class="voice-ask-status-text">Ask by voice</span></small><span id="voiceAskTimer" class="voice-ask-timer" hidden>00:00</span></div><button class="primary-button" type="submit" aria-label="Send message" ${assistantBusy ? 'disabled' : ''}>↑</button><p class="composer-hint">Enter to send · Shift + Enter for a new line</p></form>
+    <p class="muted assistant-disclaimer">AI answers use the business records available in this workspace. Verify important financial decisions against original records.</p>
+  </section>`;
 }
 
+// Voice capture supports two distinct workflows: business activity capture and ask-by-voice.
+let voiceRecorder = null;
+let voiceStream = null;
+let voiceRecognition = null;
+let voiceChunks = [];
+let voiceStartedAt = 0;
+let voiceTimer = null;
+let voiceFinalTranscript = '';
+let voiceTranscriptDraft = '';
+let voiceRecognitionAvailable = false;
+let voiceMode = 'activity';
+let voiceStarting = false;
+let voiceStopRequested = false;
+let voiceRecognitionEndPromise = null;
+let resolveVoiceRecognitionEnd = null;
+let voiceAnalysisState = null;
+let voiceFinishing = false;
+let voiceActivityStatus = 'Ready when you are';
+let voiceChatStatus = 'Ask by voice';
+let activeVoiceAudio = null;
+function voiceElements(mode = voiceMode) {
+  return mode === 'chat'
+    ? {start:$('#voiceAskStart'),stop:$('#voiceAskStop'),status:$('#voiceAskStatus'),timer:$('#voiceAskTimer'),transcript:null,source:null,playback:null,analyse:null,error:null}
+    : {start:$('#voiceRecordStart'),stop:$('#voiceRecordStop'),status:$('#voiceRecordingStatus'),timer:$('#voiceRecordingTimer'),transcript:$('#voiceNoteTranscript'),source:$('#voiceTranscriptSource'),playback:$('#voiceNotePlayback'),analyse:$('#voiceAnalyseButton'),error:$('#voiceNoteError')};
+}
+function voiceStatus(message, mode = voiceMode) {
+  if (mode === 'chat') voiceChatStatus = message; else voiceActivityStatus = message;
+  const el=voiceElements(mode).status;
+  if(!el)return;
+  const textNode=el.querySelector?.('.voice-ask-status-text');
+  if(textNode)textNode.textContent=message; else el.textContent=message;
+  const lower=String(message).toLowerCase();
+  el.classList.toggle('is-recording', /recording|listening/.test(lower) && !/not recording|not available/.test(lower));
+  el.classList.toggle('is-processing', /finishing|transcribing|processing/.test(lower));
+}
+function voiceError(message) { const el=voiceElements('activity').error; if(el){el.textContent=message;el.hidden=false;} }
+function voiceElapsed(){
+  const seconds=Math.max(0,Math.floor((Date.now()-voiceStartedAt)/1000));
+  const value=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
+  for(const mode of ['activity','chat']){const el=voiceElements(mode).timer;if(el){el.textContent=value;el.hidden=false;}}
+}
+function loadVoiceNotes(){
+  try { return JSON.parse(localStorage.getItem(storageKey('voice_notes')) || '[]').filter(x=>x && x.id && typeof x.transcript==='string'); }
+  catch (_) { return Array.isArray(state.voice_notes) ? state.voice_notes : []; }
+}
+let voiceNotesRefreshTimer = null;
+let voiceNotesRefreshInFlight = false;
+async function refreshVoiceNotesFromCloud() {
+  if (voiceNotesRefreshInFlight || !window.WELLCOME_CLOUD?.ready || !window.WELLCOME_CLOUD.loadCollection) return;
+  voiceNotesRefreshInFlight = true;
+  try {
+    const cloudNotes = (await window.WELLCOME_CLOUD.loadCollection('voice_notes')).filter(note => note?.id && typeof note.transcript === 'string');
+    const localNotes = loadVoiceNotes();
+    const merged = new Map(cloudNotes.filter(note => note?.id).map(note => [String(note.id), note]));
+    // Keep local-only notes while their upload/sync is pending; cloud wins for matching IDs.
+    for (const note of localNotes) if (note?.id && note.cloudSyncPending && !merged.has(String(note.id))) merged.set(String(note.id), note);
+    const next = [...merged.values()].sort((a,b) => String(b.at||'').localeCompare(String(a.at||''))).slice(0,50);
+    const previousSignature = JSON.stringify(localNotes.map(note => [note.id,note.storagePath,note.cloudSyncPending,note.transcript]));
+    const nextSignature = JSON.stringify(next.map(note => [note.id,note.storagePath,note.cloudSyncPending,note.transcript]));
+    if (previousSignature !== nextSignature) {
+      state.voice_notes = next;
+      try { localStorage.setItem(storageKey('voice_notes'), JSON.stringify(next)); } catch (error) { console.warn('[WELLCOME voice] Could not update the local voice-note cache:', error); }
+      if (state.view === 'assistant') updateVoiceHistoryUI(next);
+    }
+  } catch (error) {
+    console.warn('[WELLCOME voice] Cross-device refresh did not complete:', error);
+  } finally { voiceNotesRefreshInFlight = false; }
+}
+function startVoiceNotesRefresh() {
+  if (voiceNotesRefreshTimer) clearInterval(voiceNotesRefreshTimer);
+  refreshVoiceNotesFromCloud();
+  voiceNotesRefreshTimer = setInterval(() => {
+    if (!document.hidden && state.view === 'assistant') refreshVoiceNotesFromCloud();
+  }, 3000);
+}
+async function saveVoiceNote(transcript, audioBlob){
+  const clean=String(transcript||'').trim(); if(!clean&&!(audioBlob&&audioBlob.size))return null;
+  const notes=loadVoiceNotes();
+  const note={id:`voice-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,at:new Date().toISOString(),title:clean.slice(0,52)||'Voice recording',transcript:clean,hasAudio:!!(audioBlob&&audioBlob.size),audioMime:audioBlob?.type||'',audioSize:audioBlob?.size||0,durationSeconds:Math.max(0,Math.round((Date.now()-voiceStartedAt)/1000)),storagePath:null};
+  if(audioBlob?.size){try{await saveEvidenceBlob(note.id,audioBlob);note.localAudioSaved=true;}catch(error){console.warn('Voice recording could not be cached locally:',error);}}
+  note.cloudSyncPending = !!audioBlob?.size || !window.WELLCOME_CLOUD?.ready;
+  notes.unshift(note); state.voice_notes=notes.slice(0,50);
+  try { localStorage.setItem(storageKey('voice_notes'),JSON.stringify(state.voice_notes)); } catch(error) { console.warn('Voice note history could not be saved locally:',error); throw new Error('The transcript could not be saved on this device. Free some browser storage and try again.'); }
+  if(window.WELLCOME_CLOUD?.ready){
+    let metadataSynced = false;
+    let uploadError = null;
+    // Publish the note metadata first so another signed-in device can display it
+    // while the larger audio file is still uploading.
+    try {
+      await window.WELLCOME_CLOUD.syncCollection('voice_notes',state.voice_notes);
+      metadataSynced = true;
+      if (!audioBlob?.size) note.cloudSyncPending = false;
+      localStorage.setItem(storageKey('voice_notes'),JSON.stringify(state.voice_notes));
+    } catch(error) {
+      note.cloudSyncPending = true;
+      console.warn('[WELLCOME] Voice note metadata sync is pending:',error);
+    }
+    if(audioBlob?.size){
+      try {
+        const uploaded = await window.WELLCOME_CLOUD.uploadVoiceNoteAudio(audioBlob,note);
+        Object.assign(note,uploaded); note.localAudioSaved=true; note.cloudSyncPending=false;
+        await window.WELLCOME_CLOUD.syncCollection('voice_notes',state.voice_notes);
+        metadataSynced = true;
+        localStorage.setItem(storageKey('voice_notes'),JSON.stringify(state.voice_notes));
+      } catch(error) {
+        uploadError = error; note.cloudSyncPending=true;
+        try { localStorage.setItem(storageKey('voice_notes'),JSON.stringify(state.voice_notes)); } catch (_) {}
+        console.warn('[WELLCOME] Voice audio upload or final metadata update is pending:', error);
+      }
+    }
+    if (!metadataSynced) {
+      window.dispatchEvent(new CustomEvent('wellcome:cloud-sync-error',{detail:{message:'Your recording is safe on this device, but it has not synced to your other devices yet. Please try again when your connection is stable.'}}));
+    }
+    if(uploadError) {
+      window.dispatchEvent(new CustomEvent('wellcome:cloud-sync-error',{detail:{message:'Your voice note is visible in the cloud, but its audio backup is still pending. You can play the saved recording on this device.'}}));
+    }
+  }
+  return note;
+}
+async function playVoiceNote(id, button){
+  const note=loadVoiceNotes().find(item=>String(item.id)===String(id));if(!note)return;
+  const player=document.querySelector(`[data-player-for="${CSS.escape(String(id))}"]`);if(!player)return;
+  try{
+    let blob=null;
+    if(note.storagePath&&window.WELLCOME_CLOUD?.ready)blob=await window.WELLCOME_CLOUD.downloadVoiceNoteAudio(note);
+    if(!blob)blob=await getEvidenceBlob(note.id);
+    if(!blob)throw new Error(note.cloudSyncPending?'This recording is still being backed up. Please try again in a moment.':'This recording is not available on this device or in the cloud.');
+    const previous=player.querySelector('audio');if(previous?.src?.startsWith('blob:'))URL.revokeObjectURL(previous.src);player.innerHTML='';const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.setAttribute('aria-label',`Recording for ${note.title||'saved voice note'}`);audio.src=URL.createObjectURL(blob);player.append(audio);player.hidden=false;toast('Recording ready. Press play to listen.');
+  }catch(error){console.warn('[WELLCOME voice] Playback could not be opened:',error);toast('We could not open this recording. Check your connection and try again.');}
+}
+function deleteVoiceNote(id){
+  const notes=loadVoiceNotes(); const target=notes.find(note=>note.id===id); if(!target)return;
+  openModal('Delete voice note',`<p>Delete this saved voice note and its audio recording?</p><p><strong>${esc(target.title||'Voice note')}</strong></p><p class="muted">This removes the saved copy from this business workspace and this device.</p>`,'Delete note',()=>{
+    (async()=>{try{
+      // Remove the binary first, then delete this exact cloud metadata row.
+      // Do not reconcile the entire local list here: another device may have
+      // a stale cache, and whole-list sync can accidentally restore deletions.
+      if(target.storagePath&&window.WELLCOME_CLOUD?.ready)await window.WELLCOME_CLOUD.deleteVoiceNoteAudio(target);
+      if(window.WELLCOME_CLOUD?.ready)await window.WELLCOME_CLOUD.deleteCollectionRecord('voice_notes', id);
+      const remaining=notes.filter(note=>String(note.id)!==String(id));state.voice_notes=remaining;
+      localStorage.setItem(storageKey('voice_notes'),JSON.stringify(remaining));
+      await removeEvidenceBlob(id).catch(()=>{});render();toast(window.WELLCOME_CLOUD?.ready ? 'Voice note and recording deleted from your shared workspace.' : 'Voice note deleted from this device. Connect to sync the change across devices.');
+    }catch(error){console.warn('[WELLCOME voice] Voice note deletion failed:',error);toast('We could not delete this voice note. Please try again.');}})();
+  });
+}
+function classifyVoiceActivities(transcript){
+  const text=String(transcript||'').trim(); const lower=text.toLowerCase(); const items=[];
+  const rules=[
+    ['customer',/\b(new customer|customer|client|registered|added customer)\b/i],
+    ['order',/\b(order|orders|ordered|sales order)\b/i],
+    ['payment',/\b(payment|paid|received|transfer|deposit|settled)\b/i],
+    ['expense',/\b(expense|spent|spend|bought|purchase|cost|transport|fuel)\b/i],
+    ['product_restock',/\b(restock|restocked|stock in|added stock|purchased stock|supplied)\b/i],
+    ['product_sale',/\b(sold|sale|stock out|units sold)\b/i],
+    ['stock_adjustment',/\b(stock adjustment|damaged|missing stock|expired)\b/i],
+    ['evidence',/\b(receipt|invoice|proof|evidence|statement)\b/i]
+  ];
+  for(const [destination,pattern] of rules) if(pattern.test(lower)) items.push(destination);
+  const amounts=[...text.matchAll(/(?:₦|NGN|N)\s?([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s?(?:naira|kobo)\b/gi)].map(m=>Number(String(m[1]||m[2]).replace(/,/g,''))).filter(Number.isFinite);
+  const quantityMatch=lower.match(/\b(\d+)\s*(?:orders?|units?|items?|pieces?)\b/);
+  const customerMatches=[...state.customers.map(c=>c.name).filter(Boolean)].filter(name=>lower.includes(String(name).toLowerCase()));
+  const unique=[...new Set(items)];
+  if(!unique.length) unique.push('unclear');
+  const details=[];
+  if(quantityMatch)details.push(`Quantity mentioned: ${quantityMatch[1]}`);
+  if(amounts.length)details.push(`Amount(s) mentioned: ${amounts.map(money).join(', ')}`);
+  if(customerMatches.length)details.push(`Existing customer match: ${customerMatches.join(', ')}`);
+  return {
+    mode:'local',
+    transcript:text,
+    summary:`Local analysis identified ${unique.length} activity type(s): ${unique.join(', ')}.`,
+    items:unique.map(destination=>({destination,confidence:destination==='unclear'?'low':(details.length?'medium':'low'),details:details.length?details.join('; '):'No reliable amount, quantity or customer detail extracted.',missing:destination==='order'?'Confirm customer, item/service, quantity and order value as needed.':destination==='payment'?'Confirm payer, amount, date and payment reference as needed.':destination==='expense'?'Confirm expense description, amount and date as needed.':'Review details before saving.'})),
+    note:'This local keyword-based fallback works without an AI provider. It identifies likely categories but does not create or save business transactions.'
+  };
+}
+function renderLocalVoiceAnalysis(result){
+  const body=`LOCAL FALLBACK ANALYSIS\n\n${result.summary}\n\n${result.items.map((item,i)=>`${i+1}. ${item.destination.toUpperCase()} — ${item.confidence.toUpperCase()} confidence\n${item.details}\n${item.missing}`).join('\n\n')}\n\n${result.note}\n\nTranscript:\n${result.transcript}`;
+  assistantMessages.push({at:new Date().toISOString(),role:'user',content:`Analyse my business voice note:\n${result.transcript}`});
+  assistantMessages.push({at:new Date().toISOString(),role:'assistant',content:body});
+  saveAssistantMessages(); render();
+}
+function setVoiceRecordingButtons(mode, recording){
+  const ui=voiceElements(mode);
+  if(ui.start){ui.start.hidden=!!recording;ui.start.style.display=recording?'none':'';}
+  if(ui.stop){ui.stop.hidden=!recording;ui.stop.style.display=recording?'inline-flex':'none';ui.stop.disabled=false;}
+}
+async function microphonePermissionState() {
+  if (!navigator.permissions?.query) return 'unknown';
+  try { const permission = await navigator.permissions.query({ name: 'microphone' }); return permission.state || 'unknown'; }
+  catch (_) { return 'unknown'; }
+}
+async function startVoiceNote(mode = 'activity'){
+  const ui=voiceElements(mode); if(!ui.start||voiceStarting||voiceFinishing||voiceRecorder?.state==='recording')return;
+  voiceMode=mode; voiceFinalTranscript='';voiceChunks=[];voiceRecognitionAvailable=false;voiceStarting=true;voiceStopRequested=false;
+  if(mode==='activity'){ui.error.hidden=true;ui.transcript.value='';voiceTranscriptDraft='';ui.analyse.disabled=true;}
+  setVoiceRecordingButtons(mode,true);
+  voiceStatus('Connecting to your microphone…',mode);
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){voiceStarting=false;setVoiceRecordingButtons(mode,false);ui.start.hidden=false;ui.stop.hidden=true;if(mode==='activity')voiceError('This browser cannot record audio. You can type the transcript manually.');else voiceStatus('Microphone recording is not supported in this browser.',mode);return;}
+  try{
+    const permissionState = await microphonePermissionState();
+    if (permissionState === 'denied') throw Object.assign(new Error('Microphone access is blocked for this site. Change the site permission in your browser settings, then try again.'), { name: 'NotAllowedError' });
+    voiceStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    const mimeType=['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));
+    voiceRecorder=new MediaRecorder(voiceStream,mimeType?{mimeType}:undefined);
+    voiceRecorder.ondataavailable=event=>{if(event.data?.size)voiceChunks.push(event.data);};
+    voiceRecorder.onstop=finishVoiceRecording;
+    voiceRecorder.start(500);voiceStarting=false;voiceStartedAt=Date.now();
+    if(voiceStopRequested){stopVoiceNote();return;}
+    voiceElapsed();voiceTimer=setInterval(voiceElapsed,500);
+    if(mode==='activity'){setVoiceRecordingButtons(mode,true);voiceStatus('Recording… speak naturally.',mode);}
+    else{setVoiceRecordingButtons(mode,true);voiceStatus('Recording your question… speak now.',mode);}
+    const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(SpeechRecognition){
+      voiceRecognitionAvailable=true;voiceRecognition=new SpeechRecognition();voiceRecognition.continuous=true;voiceRecognition.interimResults=true;voiceRecognition.lang='en-NG';voiceRecognitionEndPromise=new Promise(resolve=>{resolveVoiceRecognitionEnd=resolve;});voiceRecognition.onend=()=>{resolveVoiceRecognitionEnd?.();resolveVoiceRecognitionEnd=null;};
+      voiceRecognition.onresult=event=>{let interim='';for(let i=event.resultIndex;i<event.results.length;i++){const spoken=event.results[i][0]?.transcript||'';if(event.results[i].isFinal)voiceFinalTranscript+=`${spoken.trim()} `;else interim+=spoken;}
+        const combined=(voiceFinalTranscript+interim).trim();
+        if(mode==='activity'){const current=voiceElements('activity');if(current.transcript){current.transcript.value=combined;voiceTranscriptDraft=combined;}if(current.source)current.source.textContent='Live transcription on this device';if(current.analyse)current.analyse.disabled=!combined;}
+        else {const field=$('#assistantQuestion');if(field){field.value=combined;field.dispatchEvent(new Event('input',{bubbles:true}));}voiceStatus('Listening — your words are appearing in the message box.',mode);}
+      };
+      voiceRecognition.onerror=event=>{
+        if(event.error!=='no-speech'&&event.error!=='aborted')console.warn('On-device speech recognition:',event.error);
+        if(event.error!=='aborted')voiceStatus('Live captions are unavailable here. We will transcribe after you stop.',mode);
+      };
+      try{voiceRecognition.start();}catch(error){console.warn('Speech recognition could not start:',error);voiceRecognitionAvailable=false;voiceStatus('We will turn your recording into text when you stop.',mode);}
+    }else if(mode==='activity')ui.source.textContent='On-device speech recognition unavailable; cloud transcription will be used after recording.';
+  }catch(error){
+    voiceStarting=false;voiceStream?.getTracks().forEach(track=>track.stop());voiceStream=null;setVoiceRecordingButtons(mode,false);
+    const message=error?.name==='NotAllowedError'?'WELLCOME cannot access your microphone. Check this site’s microphone permission in your browser settings, then try again.':'Recording could not start. Please check your microphone and try again.';
+    console.warn('[WELLCOME voice] Microphone start failed:', error);
+    if(mode==='activity'){ui.start.hidden=false;ui.stop.hidden=true;voiceError(message);voiceStatus('Not recording',mode);}else{ui.start.hidden=false;ui.stop.hidden=true;voiceStatus(message,mode);}
+  }
+}
+function stopVoiceNote(){voiceStopRequested=true;try{voiceRecognition?.stop();}catch(_){}if(voiceRecorder?.state==='recording'){voiceRecorder.stop();}else if(!voiceStarting){setVoiceRecordingButtons(voiceMode,false);return;}const ui=voiceElements(voiceMode);if(ui.stop)ui.stop.disabled=true;voiceStatus('Finishing your recording and preparing the transcript…',voiceMode);}
+async function finishVoiceRecording(){
+  voiceFinishing=true;
+  const mode=voiceMode; let ui=voiceElements(mode);clearInterval(voiceTimer);voiceTimer=null;if(ui.timer){ui.timer.hidden=true;ui.timer.textContent='00:00';}try{voiceRecognition?.stop();}catch(_){}if(voiceRecognitionEndPromise){await Promise.race([voiceRecognitionEndPromise,new Promise(resolve=>setTimeout(resolve,1200))]);}ui=voiceElements(mode);voiceRecognition=null;voiceRecognitionEndPromise=null;resolveVoiceRecognitionEnd=null;
+  voiceStream?.getTracks().forEach(track=>track.stop());voiceStream=null;
+  const mime=voiceRecorder?.mimeType||'audio/webm';const blob=new Blob(voiceChunks,{type:mime});
+  if(mode==='activity'){
+    if(blob.size){const url=URL.createObjectURL(blob);ui.playback.src=url;ui.playback.hidden=false;}
+    setVoiceRecordingButtons(mode,false);
+  }else{setVoiceRecordingButtons(mode,false);}
+  let transcript=voiceFinalTranscript.trim();
+  let transcriptionFailure='';
+  if(!transcript && mode==='activity')transcript=String(ui.transcript.value||'').trim();
+  // Browser speech recognition is not available in every mobile browser. When it
+  // produces no text, send the recorded audio to the authenticated Supabase
+  // transcription action rather than silently leaving only an audio playback.
+  if(!transcript && blob.size){
+    try{
+      if(!window.wellcomeSupabase?.functions?.invoke)throw new Error('WELLCOME cloud connection is not ready. Sign in again, then retry.');
+      if(blob.size>7*1024*1024)throw new Error('Recording exceeds the 7 MB transcription limit. Record a shorter note.');
+      if(mode==='activity')ui.source.textContent='Transcribing audio…';
+      else voiceStatus('Transcribing your question…',mode);
+      const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>{const value=String(reader.result||'').split(',')[1]||'';if(!value)reject(new Error('The recorded audio could not be encoded.'));else resolve(value);};reader.onerror=()=>reject(new Error('Could not read recorded audio.'));reader.readAsDataURL(blob);});
+      const transcriptionRequest=window.wellcomeSupabase.functions.invoke('smart-function',{body:{action:'transcribe_audio',audioBase64:base64,mimeType:mime.split(';')[0].toLowerCase(),fileName:`voice-note.${mime.includes('ogg')?'ogg':mime.includes('mp4')?'m4a':'webm'}`}});
+      const {data,error}=await Promise.race([transcriptionRequest,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Cloud transcription timed out after 35 seconds. Your recording is saved; try a shorter note or check the transcription service.')),35000))]);
+      if(error)throw new Error(error.message||'The transcription service could not be reached.');
+      if(!data?.transcript)throw new Error(data?.error||'The transcription service returned no words. Make sure the updated smart-function is deployed.');
+      transcript=String(data.transcript).trim();
+      if(mode==='activity')ui.source.textContent=`Transcribed by ${data.provider||'cloud speech service'}`;
+    }catch(error){
+      // Supabase wraps non-2xx Edge Function responses in FunctionsHttpError.
+      // Read the response body so the user sees the actual server-side cause
+      // (missing provider key, expired session, unsupported audio, provider rejection, etc.).
+      let detail=error?.message||String(error);
+      const response=error?.context;
+      if(response && typeof response.clone==='function'){
+        try{
+          const copy=response.clone();
+          const payload=await copy.json();
+          const serverMessage=payload?.error||payload?.message;
+          if(serverMessage)detail=`HTTP ${response.status||'error'}: ${serverMessage}`;
+          else if(payload)detail=`HTTP ${response.status||'error'}: ${JSON.stringify(payload)}`;
+        }catch(_){
+          try{const copy=response.clone();const body=await copy.text();if(body)detail=`HTTP ${response.status||'error'}: ${body.slice(0,500)}`;}catch(__){}
+        }
+      }
+      transcriptionFailure=detail;
+      console.warn('Voice transcription failed:',{message:detail,error});
+    }
+  }
+  if(!transcript){
+    const message=transcriptionFailure
+      ? 'We saved your recording, but could not turn it into text. You can play it from Saved voice notes and try again later.'
+      : 'We could not hear clear speech. Try speaking a little closer to the microphone and record again.';
+    if (transcriptionFailure) console.warn('[WELLCOME voice] Transcription details:', transcriptionFailure);
+    if(mode==='activity' && blob.size){
+      try { await saveVoiceNote('',blob); voiceStatus('Audio recording saved. Transcription is unavailable; you can still play this recording from Saved voice notes.',mode); }
+      catch(saveError) { console.warn('[WELLCOME voice] Audio-only note could not be saved:',saveError); voiceStatus('The recording could not be saved.',mode); voiceError('We could not save this recording. Check available device storage and try again.'); }
+    } else voiceStatus(message,mode);
+    if(mode==='activity')voiceError(message);
+    voiceFinishing=false; voiceRecorder=null; voiceChunks=[]; render();
+    return;
+  }
+  if(mode==='chat'){
+    const field=$('#assistantQuestion');
+    if(field){field.value=transcript;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();}
+    voiceStatus('Transcript ready. Review it in the message box, then tap Send.',mode);voiceFinishing=false;voiceRecorder=null;voiceChunks=[];return;
+  }
+  ui.transcript.value=transcript;voiceTranscriptDraft=transcript;ui.analyse.disabled=false;
+  try{const saved=await saveVoiceNote(transcript,blob);voiceStatus(saved?.storagePath?'Recording and transcript backed up to your business cloud. Review and analyse it.':saved?.hasAudio?'Recording and transcript saved on this device. Cloud audio backup is pending.':'Transcript saved. No audio file was captured.','activity');}catch(error){console.warn('[WELLCOME voice] Voice note save failed:',error);voiceError('We could not save this voice note. Please check your connection and available device storage, then try again.');voiceStatus('Voice note was not saved.', 'activity');} finally { voiceFinishing=false; voiceRecorder=null; voiceChunks=[]; render(); }
+}
+function formatVoiceAnalysis(result){
+  return `${result.summary}\n\n${result.items.map((item,i)=>`${i+1}. ${item.destination.toUpperCase()} — ${item.confidence.toUpperCase()} confidence\n${item.details}\n${item.missing}`).join('\n\n')}\n\n${result.note}\n\nTranscript:\n${result.transcript}`;
+}
+function updateVoiceAnalysis(title,status,body){
+  voiceAnalysisState={title,status,body};
+  const panel=$('#voiceAnalysisResult');
+  if(panel){
+    panel.hidden=false;
+    const heading=panel.querySelector('h4'); if(heading)heading.textContent=title;
+    const statusNode=panel.querySelector('.voice-analysis-status'); if(statusNode)statusNode.textContent=status;
+    const content=panel.querySelector('pre'); if(content)content.textContent=body;
+  }
+}
+async function analyseVoiceNote(){
+  const transcript=String(voiceElements('activity').transcript?.value||voiceTranscriptDraft||'').trim();
+  if(!transcript){voiceError('Record or type a transcript before analysing it.');return;}
+  voiceTranscriptDraft=transcript;
+  const local=classifyVoiceActivities(transcript);
+  const prompt=`Analyse this voice-note transcript as one or more separate small-business activities. Identify every activity and route it to exactly one of: customer, order, payment, expense, evidence, product_restock, product_sale, stock_adjustment, or unclear. Return a concise review with one numbered item per activity. For each include destination, extracted details, missing/uncertain fields and confidence. Never invent names, dates, amounts, quantities, product names, customer names or references. Do not claim anything has been saved. Separate multiple activities. TRANSCRIPT:\n${transcript}`;
+  const button=voiceElements('activity').analyse;
+  const originalLabel=button?.textContent||'✦ Analyse and organise activities';
+  if(button){button.disabled=true;button.textContent='Analysing…';}
+  voiceStatus('Your recording has been received. Identifying activities…','activity');
+  // Show an immediate, useful result before waiting for a remote AI provider.
+  updateVoiceAnalysis('Voice note received','Identifying activities from your transcript…',formatVoiceAnalysis(local));
+  try{
+    const aiRequest=askWellcomeAI(prompt);
+    const aiResult=await Promise.race([aiRequest,new Promise(resolve=>setTimeout(()=>resolve({fallback:true,timedOut:true}),25000))]);
+    if(aiResult?.fallback){
+      const completionStatus=aiResult?.timedOut?'AI response took too long. Your local activity analysis is complete.':'Local analysis completed. Review the proposed activities below.';
+      updateVoiceAnalysis('Analysis complete',completionStatus,formatVoiceAnalysis(local));
+      voiceStatus('Done — your activities have been identified. Review them below.','activity');
+      toast('Voice note analysed. Review the activities below.');
+    }else{
+      const latest=assistantMessages.slice().reverse().find(message=>message.role==='assistant');
+      const answer=String(latest?.content||'').trim();
+      updateVoiceAnalysis('Analysis complete','WELLCOME AI has finished reviewing your voice note. Nothing has been saved yet.',answer||formatVoiceAnalysis(local));
+      voiceStatus('Done — WELLCOME AI has reviewed your activities.','activity');
+      toast('Analysis complete. Review the organised activities.');
+    }
+  }catch(error){
+    console.error('Voice activity analysis failed:',error);
+    updateVoiceAnalysis('Local analysis ready','AI analysis could not finish. The local review is available below.',formatVoiceAnalysis(local));
+    voiceStatus('Local analysis completed; AI service was unavailable.','activity');
+    voiceError(error?.message||'AI analysis could not finish. Your local activity review is available.');
+  }finally{
+    if(button){button.disabled=!String(voiceElements('activity').transcript?.value||'').trim();button.textContent=originalLabel;}
+  }
+}
+function clearVoiceNote(){
+  const ui=voiceElements('activity');if(voiceRecorder?.state==='recording'&&voiceMode==='activity'){stopVoiceNote();voiceStatus('Recording is finishing. Clear the draft after the recording has been saved.','activity');return;}
+  ui.transcript.value='';voiceTranscriptDraft='';voiceAnalysisState=null;const analysisPanel=$('#voiceAnalysisResult');if(analysisPanel){analysisPanel.hidden=true;analysisPanel.querySelector('h4').textContent='';analysisPanel.querySelector('.voice-analysis-status').textContent='';analysisPanel.querySelector('pre').textContent='';}ui.playback.removeAttribute('src');ui.playback.hidden=true;ui.analyse.disabled=true;ui.error.hidden=true;ui.source.textContent='Speech recognition starts on this device when supported.';ui.timer.textContent='00:00';voiceStatus('Ready when you are','activity');voiceFinalTranscript='';voiceChunks=[];
+}
 function manualAssistantFallback(question) {
   const raw = String(question || '').trim();
   const q = raw.toLowerCase();
@@ -1149,6 +1564,22 @@ function manualAssistantFallback(question) {
   if (/\b(help|what can you do|capabilities)\b/.test(q)) return `I can analyse WELLCOME's available customer, order, payment, expense and evidence records. Try: “Prepare this month's business report”, “Who owes me money?”, “Show my largest customers”, “How much did I spend last month?”, or “List payments that haven't been matched to an order”. I can't report stock quantities because inventory tracking isn't currently part of this workspace.`;
   return `I can help with that, but I need a little more detail to give you a useful answer. Are you asking about **customers, orders, payments, expenses, or uploaded evidence**? You can also ask me to prepare a business report for a particular period. I will only calculate from information actually recorded in this WELLCOME workspace.`;
 }
+function openTransactionCaseReport(report) {
+  const escHtml=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const moneyText=value=>{const n=Number(value);return Number.isFinite(n)?new Intl.NumberFormat('en-NG',{style:'currency',currency:report.subject.currency||'NGN',maximumFractionDigits:2}).format(n):'Not available';};
+  const dateText=value=>{if(!value)return 'Not recorded';const d=new Date(value);return Number.isNaN(d.getTime())?escHtml(value):d.toLocaleString();};
+  const subject=report.subject||{};
+  const findings=(report.findings||[]).map(f=>`<article class="finding"><span class="tag ${escHtml(f.severity)}">${escHtml(f.severity||'review')}</span><h3>${escHtml(f.message)}</h3><p>${escHtml(f.interpretation)}</p></article>`).join('')||'<p class="quiet">No review flags were identified by the available checks.</p>';
+  const payments=(report.relatedPayments||[]).map(p=>`<tr><td>${escHtml(p.id)}</td><td>${escHtml(dateText(p.date))}</td><td>${escHtml(moneyText(p.amount))}</td><td>${escHtml(p.status)}</td><td>${escHtml(p.reference||'—')}</td></tr>`).join('');
+  const evidence=(report.evidence||[]).map(e=>`<tr><td>${escHtml(e.name)}</td><td>${escHtml(e.category)}</td><td>${escHtml(e.extractionStatus||'Not extracted')}</td><td>${e.extractedAmount==null?'—':escHtml(moneyText(e.extractedAmount))}</td></tr>`).join('');
+  const reportHtml=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WELLCOME Transaction Case Report</title><style>
+  :root{color-scheme:light;font-family:Inter,Arial,sans-serif;color:#172033;background:#f3f5f9}*{box-sizing:border-box}body{margin:0;padding:34px 16px}.sheet{max-width:920px;margin:auto;background:#fff;border:1px solid #e3e8ef;border-radius:18px;overflow:hidden;box-shadow:0 14px 45px #17203312}.hero{padding:34px 40px;background:#142b4a;color:#fff}.brand{font-size:12px;font-weight:800;letter-spacing:2px;color:#b9d5ff}.hero h1{font-size:28px;margin:14px 0 8px}.hero p{margin:0;color:#d5e2f2;font-size:13px;line-height:1.6}.toolbar{display:flex;gap:10px;justify-content:flex-end;padding:18px 40px;border-bottom:1px solid #e8edf3}.toolbar button{border:0;border-radius:9px;padding:11px 16px;font-weight:700;cursor:pointer}.print{background:#1f5fae;color:#fff}.json{background:#edf2f8;color:#1d3553}.content{padding:30px 40px}.section{margin:0 0 28px}.section h2{font-size:16px;margin:0 0 14px;color:#183657}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.metric{padding:15px;border:1px solid #e6ebf1;border-radius:11px}.metric small{display:block;color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:.7px}.metric strong{display:block;margin-top:7px;font-size:15px;overflow-wrap:anywhere}.summary{line-height:1.65;color:#475569;font-size:13px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:11px;border-bottom:1px solid #e8edf3;vertical-align:top}th{color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:.5px}.finding{padding:15px;border:1px solid #e5eaf0;border-radius:11px;margin:10px 0}.finding h3{font-size:13px;margin:9px 0 5px}.finding p{font-size:12px;color:#64748b;line-height:1.6;margin:0}.tag{display:inline-block;border-radius:20px;padding:4px 8px;background:#fff2d8;color:#8a5a00;font-size:10px;font-weight:800;text-transform:uppercase}.tag.information{background:#e8f2ff;color:#24568b}.tag.review{background:#fff2d8;color:#8a5a00}.notice{padding:15px;background:#f5f8fc;border-left:3px solid #6b91bd;border-radius:7px;color:#526174;font-size:12px;line-height:1.65}.quiet{color:#64748b;font-size:13px}.footer{padding:18px 40px;border-top:1px solid #e8edf3;color:#718096;font-size:11px;line-height:1.6}@media(max-width:650px){body{padding:0}.sheet{border-radius:0}.hero,.content{padding:25px 20px}.toolbar{padding:14px 20px}.grid{grid-template-columns:1fr 1fr}.hero h1{font-size:23px}}@media print{body{padding:0;background:#fff}.sheet{border:0;box-shadow:none;max-width:none}.toolbar{display:none}.hero{print-color-adjust:exact;-webkit-print-color-adjust:exact}.section{break-inside:avoid}}
+  </style></head><body><main class="sheet"><header class="hero"><div class="brand">WELLCOME · BUSINESS EVIDENCE INTELLIGENCE</div><h1>Transaction Case Report</h1><p>Structured review of the selected workspace record and its linked evidence.</p></header><div class="toolbar"><button class="json" id="downloadJson">Download data (JSON)</button><button class="print" onclick="window.print()">Print / Save as PDF</button></div><div class="content"><section class="section"><h2>Case overview</h2><div class="grid"><div class="metric"><small>Record type</small><strong>${escHtml(String(subject.type||'').toUpperCase())}</strong></div><div class="metric"><small>Recorded amount</small><strong>${escHtml(moneyText(subject.amount))}</strong></div><div class="metric"><small>Recorded status</small><strong>${escHtml(subject.status)}</strong></div><div class="metric"><small>Customer / title</small><strong>${escHtml(subject.label)}</strong></div><div class="metric"><small>Transaction date</small><strong>${escHtml(dateText(subject.date))}</strong></div><div class="metric"><small>Reference</small><strong>${escHtml(subject.reference||'Not recorded')}</strong></div></div></section><section class="section"><h2>Review findings</h2>${findings}</section>${report.relatedOrder?`<section class="section"><h2>Related order</h2><div class="grid"><div class="metric"><small>Customer</small><strong>${escHtml(report.relatedOrder.customer)}</strong></div><div class="metric"><small>Order amount</small><strong>${escHtml(moneyText(report.relatedOrder.amount))}</strong></div><div class="metric"><small>Order status</small><strong>${escHtml(report.relatedOrder.status)}</strong></div></div></section>`:''}<section class="section"><h2>Related payment records</h2>${payments?`<div class="table-wrap"><table><thead><tr><th>Record ID</th><th>Date</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead><tbody>${payments}</tbody></table></div>`:'<p class="quiet">No related payment records were found.</p>'}</section><section class="section"><h2>Linked evidence</h2>${evidence?`<div class="table-wrap"><table><thead><tr><th>Document</th><th>Category</th><th>Extraction</th><th>Extracted amount</th></tr></thead><tbody>${evidence}</tbody></table></div>`:'<p class="quiet">No linked evidence was found for this case.</p>'}</section><section class="section"><h2>Scope and limitations</h2><p class="notice">${escHtml(report.scope)}</p><ul class="summary">${(report.limitations||[]).map(x=>`<li>${escHtml(x)}</li>`).join('')}</ul></section></div><footer class="footer">Generated ${escHtml(dateText(report.generatedAt))}. This report summarizes information available in the WELLCOME workspace. It is not independent bank confirmation, document authentication, or a finding of fraud or wrongdoing.</footer></main><script type="application/json" id="caseData">${JSON.stringify(report).replace(/</g,'\u003c')}</script><script>document.getElementById('downloadJson').addEventListener('click',()=>{const data=document.getElementById('caseData').textContent;const blob=new Blob([JSON.stringify(JSON.parse(data),null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='wellcome-transaction-case.json';a.click();URL.revokeObjectURL(url);});</script></body></html>`;
+  const reportWindow=window.open('','_blank');
+  if(!reportWindow){const blob=new Blob([reportHtml],{type:'text/html'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`wellcome-transaction-case-${escHtml(subject.type||'record')}.html`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);toast('Your formatted case report was downloaded. Open the HTML file in your browser.');return;}
+  reportWindow.document.open();reportWindow.document.write(reportHtml);reportWindow.document.close();
+}
+
 async function askWellcomeAI(question) {
   // Start on-device model initialization synchronously from the Ask interaction,
   // before awaited session work can consume Chrome's transient user activation.
@@ -1165,7 +1596,7 @@ async function askWellcomeAI(question) {
     assistantMessages.push({ at: new Date().toISOString(), role: 'assistant', content: manualAssistantFallback(question) });
     saveAssistantMessages();
     render();
-    return;
+    return { fallback: true, provider: 'local' };
   }
 
   assistantMessages.push({ at: new Date().toISOString(),
@@ -1209,7 +1640,7 @@ async function askWellcomeAI(question) {
         appCheckTokenObtained: hybridResult.appCheckTokenObtained === true
       });
       saveAssistantMessages();
-      return;
+      return { fallback: false, provider: 'Firebase AI Logic' };
     } catch (hybridError) {
       console.warn('Firebase hybrid inference unavailable; trying existing Supabase AI provider:', hybridError);
     }
@@ -1241,6 +1672,7 @@ async function askWellcomeAI(question) {
       content: data.answer
     });
     saveAssistantMessages();
+    return { fallback: false, provider: 'Supabase smart-function' };
 
   } catch (error) {
     console.error('WELLCOME AI request failed:', {
@@ -1258,6 +1690,7 @@ async function askWellcomeAI(question) {
     // The local business-aware engine answers from records already loaded in this workspace.
     assistantMessages.push({ at: new Date().toISOString(), role: 'assistant', content: fallbackAnswer });
     saveAssistantMessages();
+    return { fallback: true, provider: 'local' };
 
   } finally {
     assistantBusy = false;
@@ -1284,11 +1717,27 @@ function updateProfileChrome() {
   const metaNode=$('#sidebarProfileMeta');if(metaNode)metaNode.textContent=state.settings.businessName||'My workspace';
 }
 
+function restoreVoiceCaptureUI() {
+  const active = voiceStarting || voiceFinishing || voiceRecorder?.state === 'recording';
+  const mode = voiceMode;
+  if (state.view === 'assistant' || state.view === 'overview') {
+    for (const currentMode of ['activity', 'chat']) {
+      const ui = voiceElements(currentMode);
+      if (ui.status) voiceStatus(currentMode === 'chat' ? voiceChatStatus : voiceActivityStatus, currentMode);
+      if (ui.timer && active && currentMode === mode) {
+        ui.timer.hidden = false;
+        ui.timer.textContent = `${String(Math.floor(Math.max(0, Date.now()-voiceStartedAt)/60000)).padStart(2,'0')}:${String(Math.floor(Math.max(0, Date.now()-voiceStartedAt)/1000)%60).padStart(2,'0')}`;
+      }
+      if (currentMode === mode) setVoiceRecordingButtons(currentMode, active);
+    }
+  }
+}
 function render() {
   updateProfileChrome();
   const pages = {
     overview,
     orders: ordersPage,
+    inventory: () => window.WELLCOME_INVENTORY?.render() || '<p>Inventory module is loading.</p>',
     payments: paymentsPage,
     customers: customersPage,
     expenses: expensesPage,
@@ -1301,6 +1750,7 @@ function render() {
   };
 
   root.innerHTML = pages[state.view]();
+  restoreVoiceCaptureUI();
   if (state.view === 'assistant') { const box = $('#assistantMessages'); if (box) box.scrollTop = box.scrollHeight; }
 }
 
@@ -1332,7 +1782,7 @@ function render() {
   }
   function newCustomer(existing = null) {
     const c=existing||{};
-    openModal(existing?'Edit customer':'Add customer',`<label>Customer name<input name="name" value="${esc(c.name||'')}" placeholder="e.g. Ada Okafor" required maxlength="100"></label><label>Email address (optional)<input name="email" type="email" value="${esc(c.email||'')}" placeholder="ada@example.com" maxlength="160"></label><label>Phone number (optional)<input name="phone" value="${esc(c.phone||'')}" placeholder="080…" maxlength="30"></label><label>Notes (optional)<textarea name="notes" rows="3" maxlength="500" placeholder="Useful customer details">${esc(c.notes||'')}</textarea></label>`,existing?'Save changes':'Save customer',d=>{const name=d.name.trim();if(!name){toast('Enter the customer name.');return false;}const duplicate=state.customers.find(x=>x.name.toLowerCase()===name.toLowerCase()&&x.id!==c.id);if(duplicate){toast('A customer with that name already exists.');return false;}if(existing){Object.assign(existing,{name,email:d.email.trim(),phone:d.phone.trim(),notes:d.notes.trim(),updatedAt:now()});}else{state.customers.unshift({id:id(),name,email:d.email.trim(),phone:d.phone.trim(),notes:d.notes.trim(),createdAt:now()});}persist('customers');state.dateFrom='';state.dateTo='';if(!existing)state.view='customers';toast(existing?'Customer updated.':'Customer saved and added to the customer register.');});
+    openModal(existing?'Edit customer':'Add customer',`<label>Customer name<input name="name" value="${esc(c.name||'')}" placeholder="e.g. Ada Okafor" required maxlength="100"></label><label>Email address (optional)<input name="email" type="email" value="${esc(c.email||'')}" placeholder="ada@example.com" maxlength="160"></label><label>Phone number (optional)<input name="phone" value="${esc(c.phone||'')}" placeholder="080…" maxlength="30"></label><label>Notes (optional)<textarea name="notes" rows="3" maxlength="500" placeholder="Useful customer details">${esc(c.notes||'')}</textarea></label>`,existing?'Save changes':'Save customer',d=>{const name=d.name.trim();if(!name){toast('Enter the customer name.');return false;}const duplicate=state.customers.find(x=>x.name.trim().toLowerCase()===name.toLowerCase()&&x.id!==c.id);if(duplicate&&!existing){const useExisting=window.confirm(`A customer named “${duplicate.name}” already exists.\n\nOK: use the existing customer and do not create a duplicate.\nCancel: create a separate new customer with this name.`);if(useExisting){toast(`Using the existing customer: ${duplicate.name}.`);return true;}}else if(duplicate&&existing){toast('Another customer already has this name. Change the name before saving this edit.');return false;}if(existing){Object.assign(existing,{name,email:d.email.trim(),phone:d.phone.trim(),notes:d.notes.trim(),updatedAt:now()});}else{state.customers.unshift({id:id(),name,email:d.email.trim(),phone:d.phone.trim(),notes:d.notes.trim(),createdAt:now()});}persist('customers');state.dateFrom='';state.dateTo='';if(!existing)state.view='customers';toast(existing?'Customer updated.':'Customer saved and added to the customer register.');});
   }
   function newOrder() {
     const customerOptions = state.customers
@@ -1343,12 +1793,20 @@ function render() {
     openModal('Create an order',`<label>Search customer by name<input name="customerSearch" list="orderCustomerSuggestions" placeholder="Type a customer name…" autocomplete="off" required maxlength="100"><datalist id="orderCustomerSuggestions">${customerOptions}</datalist></label><button type="button" class="text-button inline-customer-toggle" id="toggleInlineCustomer">＋ Create a new customer</button><div id="inlineCustomerFields" class="inline-customer-fields" hidden><p class="muted">Create the customer here and WELLCOME will link the new profile to this order.</p><label>New customer name<input name="newCustomerName" id="newCustomerName" maxlength="100" placeholder="Customer's full name"></label><label>Email (optional)<input name="newCustomerEmail" type="email" maxlength="160" placeholder="name@example.com"></label><label>Phone (optional)<input name="newCustomerPhone" maxlength="30" placeholder="Phone number"></label></div><label>Order description<input name="description" placeholder="e.g. 2 pairs of shoes" required maxlength="160"></label><label>Order date<input name="transactionDate" type="date" value="${localDate()}" required></label><label>Amount (₦)<input name="amount" type="number" min="0.01" step="0.01" required></label><label>Payment status<select name="status"><option value="pending">Awaiting payment</option><option value="paid">Paid</option></select></label><p class="muted">Search and select an existing customer, or create a new customer without leaving this order.</p>`, 'Save order', d=>{
       const typedName=String(d.customerSearch||'').trim();
       const creatingNew=Boolean(String(d.newCustomerName||'').trim());
-      let customer=state.customers.find(c=>c.name.trim().toLowerCase()===typedName.toLowerCase());
+      let customer=null;
+      if(typedName&&!creatingNew){
+        const matchedCustomer=state.customers.find(c=>c.name.trim().toLowerCase()===typedName.toLowerCase());
+        if(matchedCustomer){
+          const useExisting=window.confirm(`“${matchedCustomer.name}” already exists in this workspace.\n\nOK: link this order to the existing customer.\nCancel: create a separate new customer with the same name.`);
+          if(useExisting) customer=matchedCustomer;
+          else { setInline(true,typedName); toast('Enter the new customer details, then save the order again.'); return false; }
+        }
+      }
       if(creatingNew){
         const newName=String(d.newCustomerName||'').trim();
         if(!newName){toast('Enter the new customer name.');return false;}
         const duplicate=state.customers.find(c=>c.name.trim().toLowerCase()===newName.toLowerCase());
-        if(duplicate){customer=duplicate;}
+        if(duplicate){const useExisting=window.confirm(`“${duplicate.name}” already exists.\n\nOK: use the existing customer.\nCancel: create a separate new customer with the same name.`);if(useExisting)customer=duplicate;else{customer={id:id(),name:newName,email:String(d.newCustomerEmail||'').trim(),phone:String(d.newCustomerPhone||'').trim(),notes:'',createdAt:now()};state.customers.unshift(customer);persist('customers');}}
         else{customer={id:id(),name:newName,email:String(d.newCustomerEmail||'').trim(),phone:String(d.newCustomerPhone||'').trim(),notes:'',createdAt:now()};state.customers.unshift(customer);persist('customers');}
       }
       if(!customer){
@@ -1802,8 +2260,25 @@ function render() {
     }
   }
 
-  function handleAction(action, element) { const recordId=element.dataset.id; if(action==='start-tour'){showWelcomeIntro(true);return;} if(action==='goto-view'){setView(element.dataset.viewName||'overview');return;} if(action==='open-profile-settings'){settingsEditing=false;setView('settings');return;} if(action==='assistant-scroll-top'){ $('#assistantMessages')?.scrollTo({top:0,behavior:'smooth'});return;} if(action==='assistant-scroll-bottom'){ const box=$('#assistantMessages');box?.scrollTo({top:box.scrollHeight,behavior:'smooth'});return;} if(action==='edit-settings'){settingsEditing=true;render();return;} if(action==='cancel-settings-edit'){settingsEditing=false;render();return;} if(action==='delete-assistant-chat'){deleteAssistantChat(element.dataset.chatId);return;} if(action==='new-assistant-chat'){startAssistantChat();return;} if(action==='open-assistant-chat'){openAssistantChat(element.dataset.chatId);return;} if(action==='rename-assistant-chat'){const chat=assistantSessions.find(item=>item.id===element.dataset.chatId);if(!chat)return;openModal('Rename conversation',`<label>Chat name<input name="chatTitle" value="${esc(chat.title||'New chat')}" maxlength=70 required placeholder="Give this conversation a name"></label><p class="muted">This name will stay with the conversation on your other signed-in devices.</p>`,'Save name',data=>{const title=String(data.chatTitle||'').trim();if(!title){toast('Enter a name for this conversation.');return false;}chat.title=title.slice(0,70);saveAssistantChats();render();toast('Conversation renamed.');});return;} if(action==='copy-assistant-message'){copyAssistantMessage(Number(element.dataset.index));return;} if(action==='analyse-evidence'){analyseEvidenceDocument(recordId);return;} if(action==='link-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)openEvidenceLink(item);return;} if(action==='cancel-analysis'){activeAnalysisControl?.cancel();return;} if(action==='copy-extracted-text'){const text=document.querySelector('.extracted-document-text')?.textContent||'';if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>toast('Extracted text copied.')).catch(()=>toast('Could not copy extracted text.'));else toast('Copy is unavailable in this browser.');return;} if(action==='refresh-audit'){loadAuditTrail();return;} if(action==='clear-date-filter'){state.dateFrom='';state.dateTo='';render();return;} if(action==='toggle-list'){const panel=element.closest('.panel');const hidden=panel?.querySelectorAll('.compact-hidden');const expand=element.getAttribute('aria-expanded')!=='true';hidden?.forEach(row=>row.hidden=!expand);element.setAttribute('aria-expanded',String(expand));element.textContent=expand?'Show less':'View all';return;} if(action==='view-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)showEvidenceHistory(item);return;} if(action==='download-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)downloadEvidenceBundle(item);return;} if(action==='download-evidence-original'){const item=state.evidence.find(x=>x.id===recordId);$('#evidenceDownloadDialog')?.close();$('#evidenceDownloadDialog')?.remove();if(item)downloadEvidenceOriginal(item);return;} if(action==='download-evidence-report'){const item=state.evidence.find(x=>x.id===recordId);$('#evidenceDownloadDialog')?.close();$('#evidenceDownloadDialog')?.remove();if(item)downloadEvidenceReportPdf(item).catch(error=>toast(error.message||'Could not create the report.'));return;} if(action==='close-download-choice'){const d=$('#evidenceDownloadDialog');d?.close();d?.remove();return;} if(action==='download-evidence-pdf'){const item=state.evidence.find(x=>x.id===recordId);if(item)downloadEvidencePdf(item);return;} if(action==='open-with-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)openEvidenceWithAnotherApp(item);return;} if(action==='share-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)shareEvidenceFile(item);return;} if(action==='delete-evidence'&&confirm('Remove this file from the WELLCOME evidence register?')){const item=state.evidence.find(x=>x.id===recordId);(async()=>{try{if(item?.storagePath&&window.WELLCOME_CLOUD?.ready)await window.WELLCOME_CLOUD.deleteEvidence(item);state.evidence=state.evidence.filter(x=>x.id!==recordId);persist('evidence');removeEvidenceBlob(recordId).catch(err=>console.warn('Evidence blob cleanup failed',err));render();toast('Evidence file removed from this workspace.');}catch(err){toast(err.message||'Could not remove evidence.');}})();return;} if(action==='attach-evidence'){state.view='evidence';render();const kind=element.dataset.kind==='expense'?'expense':'order';const select=$('#evidenceUploadForm [name="linkTarget"]');if(select)select.value=`${kind}:${recordId}`;$('#evidenceUploadForm [name="evidenceFile"]')?.focus();toast(`Choose a file and document type to attach it to this ${kind}.`);return;} if(action==='show-order-history'){const order=state.orders.find(x=>x.id===recordId);if(!order)return;const events=(state.orderEvents||[]).filter(x=>x.orderId===recordId).sort((a,b)=>String(a.recordedAt).localeCompare(String(b.recordedAt)));const linkedPayments=state.payments.filter(x=>x.orderId===recordId);const docs=state.evidence.filter(x=>(x.linkType==='order'&&x.linkId===recordId)||(x.linkType==='payment'&&linkedPayments.some(p=>p.id===x.linkId)));const body=`<div class="history-summary"><p><strong>${esc(order.customer)}</strong> · ${esc(order.description)}</p><p>Order value: ${money(order.amount)} · Status: ${esc(order.status)}</p><p>Transaction date: ${esc(order.transactionDate||'—')} · Created: ${exactTimestamp(order.createdAt)}</p></div><div class="payment-history-list">${events.length?events.map(ev=>`<p><strong>${esc(ev.type.replaceAll('_',' '))}</strong><small>${exactTimestamp(ev.recordedAt)} · ${money(ev.amount)}</small><span>${esc(ev.details||'')} · Actor: ${esc(ev.actor||'Workspace user')}</span></p>`).join(''):'<p class="muted">Only the original order creation is currently available. Older changes may not have been captured in this prototype.</p>'}</div><h3>Connected payments and evidence</h3>${linkedPayments.map(p=>`<p>${esc(p.customer)} · ${money(p.amount)} · <button class="small-button" data-action="show-payment-history" data-id="${esc(p.id)}">Payment history</button></p>`).join('')||'<p class="muted">No payments linked yet.</p>'}${docs.map(doc=>`<p><button class="small-button" data-action="view-evidence" data-id="${esc(doc.id)}">${esc(doc.name)} — View evidence</button></p>`).join('')}`;openModal('Order history',body,'Close',()=>true);return;} if(action==='show-payment-history'){ const events=state.paymentEvents.filter(x=>x.paymentId===recordId).sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt));const payment=state.payments.find(x=>x.id===recordId);const relatedDocs=state.evidence.filter(x=>x.linkType==='payment'&&x.linkId===recordId);const body=`<div class="history-summary"><p><strong>${esc(payment?.customer||'Unknown payer')}</strong> · ${money(payment?.amount||0)}</p><p>Payment date: ${esc(payment?.transactionDate||'—')} · Record created: ${payment?.createdAt?exactTimestamp(payment.createdAt):'—'}</p><p>Order: ${esc(state.orders.find(x=>x.id===payment?.orderId)?.description||'Not allocated to an order')}</p><p>Customer: ${esc(state.customers.find(x=>x.id===payment?.customerId)?.name||payment?.customer||'Not identified')}</p>${payment?.isSplitParent?`<p><strong>Original transaction:</strong> ${money(payment.amount)} · Allocated: ${money(payment.allocatedAmount||0)} · Remaining: ${money(payment.splitRemainder||0)}</p><h3>Split allocations</h3>${state.payments.filter(x=>x.parentPaymentId===payment.id).map(x=>`<p>${esc(x.customer)} · ${money(x.amount)} · ${esc(state.orders.find(o=>o.id===x.orderId)?.description||'Order unavailable')} · ${exactTimestamp(x.createdAt)}</p>`).join('')||'<p class="muted">No allocation records found.</p>'}`:''}</div><div class="payment-history-list">${events.length?events.map(ev=>`<p><strong>${esc(ev.type.replaceAll('_',' '))}</strong><small>${exactTimestamp(ev.recordedAt)} · ${money(ev.amount)}</small><span>${esc(ev.details||'')} · Actor: ${esc(ev.actor||'Workspace user')}</span></p>`).join(''):'<p class="muted">No recorded event history is available for this payment. Earlier actions may predate history tracking.</p>'}</div>${relatedDocs.length?`<h3>Supporting evidence</h3>${relatedDocs.map(doc=>`<p><button class="small-button" data-action="view-evidence" data-id="${esc(doc.id)}">${esc(doc.name)} — View document &amp; history</button></p>`).join('')}`:''}`;openModal('Payment history',body,'Close',()=>true);return;} if(action==='attach-payment-evidence'){state.dateFrom='';state.dateTo='';state.view='payments';render();const sel=$('#paymentEvidenceForm [name="paymentId"]');if(sel)sel.value=recordId;$('#paymentEvidenceForm [name="paymentFile"]')?.focus();toast('Choose the receipt for this payment.');return;} if(action==='open-order-evidence'){state.dateFrom='';state.dateTo='';state.view='evidence';render();const sel=$('#evidenceUploadForm [name="linkTarget"]');if(sel)sel.value=`order:${recordId}`;$('#evidenceUploadForm [name="evidenceFile"]')?.focus();toast('Upload the missing invoice for this order.');return;} if(action==='new-customer')newCustomer(); if(action==='edit-customer'){const c=state.customers.find(x=>x.id===recordId);if(c)newCustomer(c);} if(action==='delete-customer'&&confirm('Delete this customer profile? Existing orders and payments will be kept.')){state.customers=state.customers.filter(x=>x.id!==recordId);persist('customers');render();toast('Customer profile deleted.');} if(action==='new-order')newOrder(); if(action==='new-payment')newPayment(); if(action==='new-incoming-payment')newIncomingPayment(); if(action==='pay-order'){const order=state.orders.find(x=>x.id===recordId);if(order)newPayment(order.id);} if(action==='new-expense')newExpense(); if(action==='match-payment')matchPayment(recordId); if(action==='split-payment')splitIncomingPayment(recordId); if(action==='import-bank-csv')$('#bankStatementCsv')?.click(); if(action==='download-bank-review'){downloadBankReview();return;} if(action==='download-transaction-case'){const engine=window.WELLCOME_FINANCE_INTELLIGENCE;try{const report=engine.buildTransactionCase(element.dataset.kind,recordId,{orders:state.orders,payments:state.payments,expenses:state.expenses,evidence:state.evidence});const blob=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`wellcome-transaction-case-${element.dataset.kind}-${String(recordId).replace(/[^a-z0-9_-]/gi,'_')}.json`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('Transaction case report prepared. Review its findings and limitations.');}catch(error){toast(error.message||'Could not prepare the transaction case report.');}return;} if(action==='close-dialog'){const d=$('#activeDialog');d?.close();d?.remove();} if(action==='toggle-order'){const o=state.orders.find(x=>x.id===recordId);if(o){if(o.status==='paid'){const realPayments=paymentsForOrder(o.id).filter(payment=>payment.source!=='status_action');if(realPayments.length){toast('This order has recorded payments. Delete those payment records before reopening it.');return;}state.payments=state.payments.filter(payment=>!(payment.orderId===o.id&&payment.source==='status_action'));persist('payments');syncOrderStatus(o);}else{const balance=Math.max(0,Number(o.amount)-receivedForOrder(o.id));if(balance>0){const manualPayment={id:id(),orderId:o.id,customer:o.customer,amount:balance,method:'Order manually marked fully paid',source:'status_action',transactionDate:localDate(),createdAt:now()};state.payments.unshift(manualPayment);recordPaymentEvent('payment_recorded',manualPayment,'Order marked fully paid manually');persist('payments');}syncOrderStatus(o);}persist('orders');render();toast('Order status updated.');}} if(action==='delete-order'&&confirm('Delete this order? Its payment history will be kept as unlinked payments.')){state.orders=state.orders.filter(x=>x.id!==recordId);state.payments=state.payments.map(payment=>payment.orderId===recordId?{...payment,orderId:null}:payment);persist('orders');persist('payments');render();toast('Order deleted. Payment history was kept.');} if(action==='delete-payment'&&confirm('Reverse this payment entry? The original record will remain in the history.')){const removed=state.payments.find(x=>x.id===recordId);if(removed){removed.status='reversed';removed.reversedAt=now();removed.reversalReason='Reversed by workspace user';recordPaymentEvent('payment_reversed',removed,removed.reversalReason);const affectedOrders=new Set();if(removed.orderId)affectedOrders.add(removed.orderId);if(removed.isSplitParent){state.payments.filter(x=>x.parentPaymentId===removed.id&&x.status!=='reversed').forEach(child=>{child.status='reversed';child.reversedAt=removed.reversedAt;child.reversalReason='Parent incoming transaction reversed';recordPaymentEvent('payment_allocation_reversed',child,`Allocation reversed because original transaction ${removed.reference||removed.id} was reversed.`);if(child.orderId)affectedOrders.add(child.orderId);});}affectedOrders.forEach(orderId=>{const linkedOrder=state.orders.find(order=>order.id===orderId);if(linkedOrder)syncOrderStatus(linkedOrder);});if(affectedOrders.size)persist('orders');persist('payments');render();toast('Payment reversed. Original entry and allocation history retained.');}} if(action==='delete-expense'&&confirm('Delete this expense?')){state.expenses=state.expenses.filter(x=>x.id!==recordId);persist('expenses');render();toast('Expense deleted.');} if(action==='reset-data'&&confirm('This permanently clears all WELLCOME demo orders, payments and expenses stored in this browser. Continue?')){const evidenceIds=state.evidence.map(item=>item.id);state.customers=[];state.orders=[];state.payments=[];state.expenses=[];state.evidence=[];state.paymentEvents=[];['customers','orders','payments','expenses','evidence','paymentEvents'].forEach(persist);Promise.all(evidenceIds.map(removeEvidenceBlob)).catch(err=>console.warn('Evidence cleanup was incomplete',err));render();toast('Demo records cleared.');} }
-  document.addEventListener('click',e=>{if(!e.target.closest('.record-menu'))document.querySelectorAll('.record-menu[open]').forEach(menu=>menu.removeAttribute('open'));const nav=e.target.closest('[data-view]');if(nav){e.preventDefault();setView(nav.dataset.view);return;}const action=e.target.closest('[data-action]');if(action){action.closest('.evidence-overflow-menu')?.removeAttribute('open');handleAction(action.dataset.action,action);}});
+  function handleAction(action, element) { const recordId=element.dataset.id; if(action.startsWith('inventory-')){window.WELLCOME_INVENTORY?.handleAction(action,element);return;} if(action==='start-tour'){showWelcomeIntro(true);return;} if(action==='goto-view'){setView(element.dataset.viewName||'overview');return;} if(action==='open-profile-settings'){settingsEditing=false;setView('settings');return;} if(action==='assistant-scroll-top'){ $('#assistantMessages')?.scrollTo({top:0,behavior:'smooth'});return;} if(action==='assistant-scroll-bottom'){ const box=$('#assistantMessages');box?.scrollTo({top:box.scrollHeight,behavior:'smooth'});return;} if(action==='edit-settings'){settingsEditing=true;render();return;} if(action==='cancel-settings-edit'){settingsEditing=false;render();return;} if(action==='delete-assistant-chat'){deleteAssistantChat(element.dataset.chatId);return;} if(action==='new-assistant-chat'){startAssistantChat();return;} if(action==='open-assistant-chat'){openAssistantChat(element.dataset.chatId);return;} if(action==='rename-assistant-chat'){const chat=assistantSessions.find(item=>item.id===element.dataset.chatId);if(!chat)return;openModal('Rename conversation',`<label>Chat name<input name="chatTitle" value="${esc(chat.title||'New chat')}" maxlength=70 required placeholder="Give this conversation a name"></label><p class="muted">This name will stay with the conversation on your other signed-in devices.</p>`,'Save name',data=>{const title=String(data.chatTitle||'').trim();if(!title){toast('Enter a name for this conversation.');return false;}chat.title=title.slice(0,70);saveAssistantChats();render();toast('Conversation renamed.');});return;} if(action==='copy-assistant-message'){copyAssistantMessage(Number(element.dataset.index));return;} if(action==='analyse-evidence'){analyseEvidenceDocument(recordId);return;} if(action==='link-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)openEvidenceLink(item);return;} if(action==='cancel-analysis'){activeAnalysisControl?.cancel();return;} if(action==='copy-extracted-text'){const text=document.querySelector('.extracted-document-text')?.textContent||'';if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>toast('Extracted text copied.')).catch(()=>toast('Could not copy extracted text.'));else toast('Copy is unavailable in this browser.');return;} if(action==='refresh-audit'){loadAuditTrail();return;} if(action==='clear-date-filter'){state.dateFrom='';state.dateTo='';render();return;} if(action==='toggle-list'){const panel=element.closest('.panel');const hidden=panel?.querySelectorAll('.compact-hidden');const expand=element.getAttribute('aria-expanded')!=='true';hidden?.forEach(row=>row.hidden=!expand);element.setAttribute('aria-expanded',String(expand));element.textContent=expand?'Show less':'View all';return;} if(action==='view-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)showEvidenceHistory(item);return;} if(action==='download-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)downloadEvidenceBundle(item);return;} if(action==='download-evidence-original'){const item=state.evidence.find(x=>x.id===recordId);$('#evidenceDownloadDialog')?.close();$('#evidenceDownloadDialog')?.remove();if(item)downloadEvidenceOriginal(item);return;} if(action==='download-evidence-report'){const item=state.evidence.find(x=>x.id===recordId);$('#evidenceDownloadDialog')?.close();$('#evidenceDownloadDialog')?.remove();if(item)downloadEvidenceReportPdf(item).catch(error=>toast(error.message||'Could not create the report.'));return;} if(action==='close-download-choice'){const d=$('#evidenceDownloadDialog');d?.close();d?.remove();return;} if(action==='download-evidence-pdf'){const item=state.evidence.find(x=>x.id===recordId);if(item)downloadEvidencePdf(item);return;} if(action==='open-with-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)openEvidenceWithAnotherApp(item);return;} if(action==='share-evidence'){const item=state.evidence.find(x=>x.id===recordId);if(item)shareEvidenceFile(item);return;} if(action==='delete-evidence'&&confirm('Remove this file from the WELLCOME evidence register?')){const item=state.evidence.find(x=>x.id===recordId);(async()=>{try{if(item?.storagePath&&window.WELLCOME_CLOUD?.ready)await window.WELLCOME_CLOUD.deleteEvidence(item);state.evidence=state.evidence.filter(x=>x.id!==recordId);persist('evidence');removeEvidenceBlob(recordId).catch(err=>console.warn('Evidence blob cleanup failed',err));render();toast('Evidence file removed from this workspace.');}catch(err){toast(err.message||'Could not remove evidence.');}})();return;} if(action==='attach-evidence'){state.view='evidence';render();const kind=element.dataset.kind==='expense'?'expense':'order';const select=$('#evidenceUploadForm [name="linkTarget"]');if(select)select.value=`${kind}:${recordId}`;$('#evidenceUploadForm [name="evidenceFile"]')?.focus();toast(`Choose a file and document type to attach it to this ${kind}.`);return;} if(action==='show-order-history'){const order=state.orders.find(x=>x.id===recordId);if(!order)return;const events=(state.orderEvents||[]).filter(x=>x.orderId===recordId).sort((a,b)=>String(a.recordedAt).localeCompare(String(b.recordedAt)));const linkedPayments=state.payments.filter(x=>x.orderId===recordId);const docs=state.evidence.filter(x=>(x.linkType==='order'&&x.linkId===recordId)||(x.linkType==='payment'&&linkedPayments.some(p=>p.id===x.linkId)));const body=`<div class="history-summary"><p><strong>${esc(order.customer)}</strong> · ${esc(order.description)}</p><p>Order value: ${money(order.amount)} · Status: ${esc(order.status)}</p><p>Transaction date: ${esc(order.transactionDate||'—')} · Created: ${exactTimestamp(order.createdAt)}</p></div><div class="payment-history-list">${events.length?events.map(ev=>`<p><strong>${esc(ev.type.replaceAll('_',' '))}</strong><small>${exactTimestamp(ev.recordedAt)} · ${money(ev.amount)}</small><span>${esc(ev.details||'')} · Actor: ${esc(ev.actor||'Workspace user')}</span></p>`).join(''):'<p class="muted">Only the original order creation is currently available. Older changes may not have been captured in this prototype.</p>'}</div><h3>Connected payments and evidence</h3>${linkedPayments.map(p=>`<p>${esc(p.customer)} · ${money(p.amount)} · <button class="small-button" data-action="show-payment-history" data-id="${esc(p.id)}">Payment history</button></p>`).join('')||'<p class="muted">No payments linked yet.</p>'}${docs.map(doc=>`<p><button class="small-button" data-action="view-evidence" data-id="${esc(doc.id)}">${esc(doc.name)} — View evidence</button></p>`).join('')}`;openModal('Order history',body,'Close',()=>true);return;} if(action==='show-payment-history'){ const events=state.paymentEvents.filter(x=>x.paymentId===recordId).sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt));const payment=state.payments.find(x=>x.id===recordId);const relatedDocs=state.evidence.filter(x=>x.linkType==='payment'&&x.linkId===recordId);const body=`<div class="history-summary"><p><strong>${esc(payment?.customer||'Unknown payer')}</strong> · ${money(payment?.amount||0)}</p><p>Payment date: ${esc(payment?.transactionDate||'—')} · Record created: ${payment?.createdAt?exactTimestamp(payment.createdAt):'—'}</p><p>Order: ${esc(state.orders.find(x=>x.id===payment?.orderId)?.description||'Not allocated to an order')}</p><p>Customer: ${esc(state.customers.find(x=>x.id===payment?.customerId)?.name||payment?.customer||'Not identified')}</p>${payment?.isSplitParent?`<p><strong>Original transaction:</strong> ${money(payment.amount)} · Allocated: ${money(payment.allocatedAmount||0)} · Remaining: ${money(payment.splitRemainder||0)}</p><h3>Split allocations</h3>${state.payments.filter(x=>x.parentPaymentId===payment.id).map(x=>`<p>${esc(x.customer)} · ${money(x.amount)} · ${esc(state.orders.find(o=>o.id===x.orderId)?.description||'Order unavailable')} · ${exactTimestamp(x.createdAt)}</p>`).join('')||'<p class="muted">No allocation records found.</p>'}`:''}</div><div class="payment-history-list">${events.length?events.map(ev=>`<p><strong>${esc(ev.type.replaceAll('_',' '))}</strong><small>${exactTimestamp(ev.recordedAt)} · ${money(ev.amount)}</small><span>${esc(ev.details||'')} · Actor: ${esc(ev.actor||'Workspace user')}</span></p>`).join(''):'<p class="muted">No recorded event history is available for this payment. Earlier actions may predate history tracking.</p>'}</div>${relatedDocs.length?`<h3>Supporting evidence</h3>${relatedDocs.map(doc=>`<p><button class="small-button" data-action="view-evidence" data-id="${esc(doc.id)}">${esc(doc.name)} — View document &amp; history</button></p>`).join('')}`:''}`;openModal('Payment history',body,'Close',()=>true);return;} if(action==='attach-payment-evidence'){state.dateFrom='';state.dateTo='';state.view='payments';render();const sel=$('#paymentEvidenceForm [name="paymentId"]');if(sel)sel.value=recordId;$('#paymentEvidenceForm [name="paymentFile"]')?.focus();toast('Choose the receipt for this payment.');return;} if(action==='open-order-evidence'){state.dateFrom='';state.dateTo='';state.view='evidence';render();const sel=$('#evidenceUploadForm [name="linkTarget"]');if(sel)sel.value=`order:${recordId}`;$('#evidenceUploadForm [name="evidenceFile"]')?.focus();toast('Upload the missing invoice for this order.');return;} if(action==='new-customer')newCustomer(); if(action==='edit-customer'){const c=state.customers.find(x=>x.id===recordId);if(c)newCustomer(c);} if(action==='delete-customer'&&confirm('Delete this customer profile? Existing orders and payments will be kept.')){state.customers=state.customers.filter(x=>x.id!==recordId);persist('customers');render();toast('Customer profile deleted.');} if(action==='new-order')newOrder(); if(action==='new-payment')newPayment(); if(action==='new-incoming-payment')newIncomingPayment(); if(action==='pay-order'){const order=state.orders.find(x=>x.id===recordId);if(order)newPayment(order.id);} if(action==='new-expense')newExpense(); if(action==='match-payment')matchPayment(recordId); if(action==='split-payment')splitIncomingPayment(recordId); if(action==='import-bank-csv')$('#bankStatementCsv')?.click(); if(action==='download-bank-review'){downloadBankReview();return;} if(action==='download-transaction-case'){const engine=window.WELLCOME_FINANCE_INTELLIGENCE;try{const report=engine.buildTransactionCase(element.dataset.kind,recordId,{orders:state.orders,payments:state.payments,expenses:state.expenses,evidence:state.evidence});openTransactionCaseReport(report);}catch(error){toast(error.message||'Could not prepare the transaction case report.');}return;} if(action==='close-dialog'){const d=$('#activeDialog');d?.close();d?.remove();} if(action==='toggle-order'){const o=state.orders.find(x=>x.id===recordId);if(o){if(o.status==='paid'){const realPayments=paymentsForOrder(o.id).filter(payment=>payment.source!=='status_action');if(realPayments.length){toast('This order has recorded payments. Delete those payment records before reopening it.');return;}state.payments=state.payments.filter(payment=>!(payment.orderId===o.id&&payment.source==='status_action'));persist('payments');syncOrderStatus(o);}else{const balance=Math.max(0,Number(o.amount)-receivedForOrder(o.id));if(balance>0){const manualPayment={id:id(),orderId:o.id,customer:o.customer,amount:balance,method:'Order manually marked fully paid',source:'status_action',transactionDate:localDate(),createdAt:now()};state.payments.unshift(manualPayment);recordPaymentEvent('payment_recorded',manualPayment,'Order marked fully paid manually');persist('payments');}syncOrderStatus(o);}persist('orders');render();toast('Order status updated.');}} if(action==='delete-order'&&confirm('Delete this order? Its payment history will be kept as unlinked payments.')){state.orders=state.orders.filter(x=>x.id!==recordId);state.payments=state.payments.map(payment=>payment.orderId===recordId?{...payment,orderId:null}:payment);persist('orders');persist('payments');render();toast('Order deleted. Payment history was kept.');} if(action==='delete-payment'&&confirm('Reverse this payment entry? The original record will remain in the history.')){const removed=state.payments.find(x=>x.id===recordId);if(removed){removed.status='reversed';removed.reversedAt=now();removed.reversalReason='Reversed by workspace user';recordPaymentEvent('payment_reversed',removed,removed.reversalReason);const affectedOrders=new Set();if(removed.orderId)affectedOrders.add(removed.orderId);if(removed.isSplitParent){state.payments.filter(x=>x.parentPaymentId===removed.id&&x.status!=='reversed').forEach(child=>{child.status='reversed';child.reversedAt=removed.reversedAt;child.reversalReason='Parent incoming transaction reversed';recordPaymentEvent('payment_allocation_reversed',child,`Allocation reversed because original transaction ${removed.reference||removed.id} was reversed.`);if(child.orderId)affectedOrders.add(child.orderId);});}affectedOrders.forEach(orderId=>{const linkedOrder=state.orders.find(order=>order.id===orderId);if(linkedOrder)syncOrderStatus(linkedOrder);});if(affectedOrders.size)persist('orders');persist('payments');render();toast('Payment reversed. Original entry and allocation history retained.');}} if(action==='delete-expense'&&confirm('Delete this expense?')){state.expenses=state.expenses.filter(x=>x.id!==recordId);persist('expenses');render();toast('Expense deleted.');} if(action==='reset-data'&&confirm('This permanently clears all WELLCOME demo orders, payments and expenses stored in this browser. Continue?')){const evidenceIds=state.evidence.map(item=>item.id);state.customers=[];state.orders=[];state.payments=[];state.expenses=[];state.evidence=[];state.paymentEvents=[];['customers','orders','payments','expenses','evidence','paymentEvents'].forEach(persist);Promise.all(evidenceIds.map(removeEvidenceBlob)).catch(err=>console.warn('Evidence cleanup was incomplete',err));render();toast('Demo records cleared.');} }
+  // A single audio element may play across the entire workspace, including locally
+  // cached and cloud-downloaded recordings.
+  document.addEventListener('play', event => {
+    const audio = event.target;
+    if (!(audio instanceof HTMLAudioElement)) return;
+    if (activeVoiceAudio && activeVoiceAudio !== audio) activeVoiceAudio.pause();
+    document.querySelectorAll('audio').forEach(other => { if (other !== audio && !other.paused) other.pause(); });
+    activeVoiceAudio = audio;
+  }, true);
+  document.addEventListener('pause', event => {
+    if (event.target === activeVoiceAudio) activeVoiceAudio = null;
+  }, true);
+  document.addEventListener('click',e=>{
+    if(e.target.closest('#voiceRecordStart')){startVoiceNote();return;}if(e.target.closest('#voiceAskStart')){startVoiceNote('chat');return;}if(e.target.closest('#voiceAskStop')){stopVoiceNote();return;}
+    if(e.target.closest('#voiceRecordStop')){stopVoiceNote();return;}
+    if(e.target.closest('#voiceAnalyseButton')){analyseVoiceNote().catch(error=>{console.error(error);voiceError('We could not complete the analysis. Your transcript is still available; please try again.');});return;}
+    if(e.target.closest('#voiceClearButton')){clearVoiceNote();return;}
+    if(!e.target.closest('.record-menu'))document.querySelectorAll('.record-menu[open]').forEach(menu=>menu.removeAttribute('open'));const nav=e.target.closest('[data-view]');if(nav){e.preventDefault();setView(nav.dataset.view);return;}const action=e.target.closest('[data-action]');if(action){action.closest('.evidence-overflow-menu')?.removeAttribute('open');if(action.dataset.action==='delete-voice-note'){deleteVoiceNote(action.dataset.noteId);return;}if(action.dataset.action==='play-voice-note'){playVoiceNote(action.dataset.noteId,action);return;}handleAction(action.dataset.action,action);}});
   function closeMobileSidebar(){ sidebar.classList.remove('open'); document.body.classList.remove('sidebar-open'); $('#sidebarBackdrop')?.setAttribute('hidden',''); $('#menuButton')?.setAttribute('aria-expanded','false'); }
   function toggleMobileSidebar(){ if(window.innerWidth<=760){const opening=!sidebar.classList.contains('open');sidebar.classList.toggle('open',opening);document.body.classList.toggle('sidebar-open',opening);$('#sidebarBackdrop')?.toggleAttribute('hidden',!opening);$('#menuButton')?.setAttribute('aria-expanded',String(opening));}else{const collapsed=!sidebar.classList.contains('desktop-collapsed');sidebar.classList.toggle('desktop-collapsed',collapsed);document.querySelector('.main-content')?.classList.toggle('sidebar-collapsed',collapsed);$('#menuButton')?.setAttribute('aria-expanded',String(!collapsed));}}
   $('#menuButton')?.addEventListener('click',toggleMobileSidebar);
@@ -1818,6 +2293,7 @@ function render() {
   window.addEventListener('resize',()=>{if(window.innerWidth>760)closeMobileSidebar();});
   
 document.addEventListener('input', event => {
+  if(event.target?.id==='voiceNoteTranscript'){voiceTranscriptDraft=event.target.value;const button=$('#voiceAnalyseButton');if(button)button.disabled=!event.target.value.trim();return;}
   if (event.target?.id !== 'assistantQuestion') return;
   const field = event.target;
   field.style.height = 'auto';

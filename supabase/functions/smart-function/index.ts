@@ -56,6 +56,46 @@ Deno.serve(async (req) => {
     if (!user?.id) return json({ error: 'The signed-in user could not be verified.' }, 401);
 
     const body = await req.json();
+    if (body?.action === 'transcribe_audio') {
+      const audioBase64 = String(body?.audioBase64 || '');
+      const mimeType = String(body?.mimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+      if (!audioBase64 || audioBase64.length > 9_500_000) return json({ error: 'Audio is missing or too large. Keep recordings short and under 7 MB.' }, 400);
+      if (!['audio/webm','audio/ogg','audio/wav','audio/mp4','audio/mpeg'].includes(mimeType)) return json({ error: 'This audio format is not supported for transcription.' }, 415);
+      const failures: string[] = [];
+      const geminiKey = Deno.env.get('GEMINI_API_KEY');
+      const groqKey = Deno.env.get('GROQ_API_KEY');
+      if (geminiKey) {
+        try {
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ role: 'user', parts: [
+              { inline_data: { mime_type: mimeType, data: audioBase64 } },
+              { text: 'Transcribe this audio faithfully. Return only the spoken words. Preserve names, amounts, dates, quantities and references exactly as heard. Mark genuinely unintelligible speech as [unclear]; do not guess or correct missing information.' }
+            ] }], generationConfig: { temperature: 0, maxOutputTokens: 1800 } })
+          });
+          const result = await response.json().catch(() => ({}));
+          const transcript = result?.candidates?.[0]?.content?.parts?.map((part: {text?:string}) => part.text || '').join('').trim();
+          if (!response.ok || !transcript) throw new Error(`Gemini transcription ${response.status}: ${result?.error?.message || 'no transcript returned'}`);
+          return json({ transcript, provider: 'Gemini' });
+        } catch (error) { failures.push(error instanceof Error ? error.message : 'Gemini transcription failed'); }
+      }
+      if (groqKey) {
+        try {
+          const bytes = Uint8Array.from(atob(audioBase64), char => char.charCodeAt(0));
+          const extension = mimeType === 'audio/ogg' ? 'ogg' : mimeType === 'audio/wav' ? 'wav' : mimeType === 'audio/mp4' ? 'm4a' : mimeType === 'audio/mpeg' ? 'mp3' : 'webm';
+          const form = new FormData();
+          form.append('file', new Blob([bytes], { type: mimeType }), `voice-note.${extension}`);
+          form.append('model', 'whisper-large-v3-turbo');
+          form.append('response_format', 'json');
+          form.append('temperature', '0');
+          const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${groqKey}` }, body: form });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok || !String(result?.text || '').trim()) throw new Error(`Backup transcription ${response.status}: ${result?.error?.message || 'no transcript returned'}`);
+          return json({ transcript: String(result.text).trim(), provider: 'Groq Whisper', fallback: true });
+        } catch (error) { failures.push(error instanceof Error ? error.message : 'Backup transcription failed'); }
+      }
+      return json({ error: 'Audio transcription is unavailable. Check the configured Gemini/Groq keys or type the transcript manually.', providerFailures: failures }, 503);
+    }
     const question = String(body?.question || '').trim().slice(0, 1200);
     const context = body?.context && typeof body.context === 'object' ? body.context : {};
     const history = Array.isArray(body?.history) ? body.history.filter((m: any) => ['user','assistant'].includes(m?.role)).map((m: any) => ({ role:m.role, content:String(m.content||'').slice(0,3000) })) : [];

@@ -29,3 +29,13 @@ The function uses Supabase's `SUPABASE_URL` and `SUPABASE_ANON_KEY` runtime envi
 ## Important
 
 The Edge Function source is included in this ZIP, but it does not become active in the hosted app until deployed to the correct Supabase project. A Groq API key is required to enable the second hosted model. Without it, the local business-aware fallback still works for supported data questions. Never put provider keys in `scripts/` or other browser-delivered files.
+
+## Voice-note transcription
+
+The AI Assistant includes a browser-recorded voice-note workflow. It first uses browser speech recognition when available. If the browser cannot produce a transcript, the authenticated `smart-function` Edge Function accepts `action: "transcribe_audio"` and uses `GEMINI_API_KEY` for Gemini audio transcription, with `GROQ_API_KEY` / Whisper as fallback. Keep recordings short (under 7 MB). After changing `supabase/functions/smart-function/index.ts`, redeploy the existing function:
+
+```sh
+supabase functions deploy smart-function
+```
+
+No new Edge Function or separate Supabase project is required.

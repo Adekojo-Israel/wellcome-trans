@@ -1,41 +1,34 @@
-WELLCOME TRANS — NETLIFY DEPLOYMENT NOTES
-Prepared: 3 December 2026
+WELLCOME TRANS — FINAL DEPLOYMENT NOTES
+Prepared: 4 December 2026
 
-DEPLOY THIS PROJECT FOLDER AS A NEW NETLIFY SITE.
-Do not replace the existing WELLCOME Original or WELLCOME HYBRID sites.
+EXISTING DEPLOYMENT — UPDATE IN PLACE
+- GitHub repository: https://github.com/Adekojo-Israel/wellcome-trans
+- Existing Netlify site: https://wellcome-trans.netlify.app/
+- Publish directory: repository root (.)
+- Build command: none (static HTML/CSS/JavaScript)
 
-PUBLISH DIRECTORY
-- The project root is this folder (index.html is at the root).
-- netlify.toml specifies publish = "." and no build command.
+Do not create a new Netlify site. Do not connect this repository to Original WELLCOME or WELLCOME HYBRID. Do not deploy this source over either of those sites.
 
-SHARED SUPABASE STATUS CONFIRMED BY THE OWNER
-- Required tables checked: businesses, business_memberships, payments,
-  evidence_documents, evidence_extractions, wellcome_profiles, assistant_chats.
-- Private storage buckets checked: wellcome-evidence and wellcome-profile-image.
-- Nine relevant RLS policies were reported by the owner.
-- The five split-payment columns were added and then verified in public.payments:
-  parent_payment_id, allocated_amount, split_remainder, split_at,
-  split_history_updated_at.
+SHARED SUPABASE SAFETY
+- Keep the existing shared Supabase project and publishable key.
+- `scripts/supabase-config.js` already has the TRANS site URL. Do not change it for this release.
+- Do not run `supabase/APPLY-IN-SUPABASE-SQL-EDITOR.sql` or historical migrations as part of this code deployment.
+- No database schema, RLS policy or Storage bucket changes are required by this package.
+- Existing private buckets recorded by the owner: `wellcome-evidence` and `wellcome-profile-image` (singular).
+- `scripts/cloud-sync.js` now uses the singular `wellcome-profile-image` bucket for profile images.
 
-IMPORTANT CODE ALIGNMENT
-- scripts/cloud-sync.js now uses the existing private bucket name
-  wellcome-profile-image (singular), matching the live Supabase project.
-- Evidence uploads continue to use the existing private wellcome-evidence bucket.
+FIREBASE
+- Keep the existing Firebase project configuration.
+- A public reCAPTCHA Enterprise site key is already present in `scripts/firebase-config.js`. Confirm in Google Cloud/Firebase consoles that it is registered for `wellcome-trans.netlify.app`; do not create another key without checking first.
 
-DATABASE SAFETY
-- Do not run supabase/APPLY-IN-SUPABASE-SQL-EDITOR.sql as part of this deployment.
-  It is an older setup script that attempts to recreate policies and configure
-  a differently named profile-image bucket. The live database has already been
-  inspected and the split-payment columns have already been added.
-- No live database changes are performed by this ZIP.
+BEFORE RECORDING THE SUBMISSION VIDEO
+1. Push the reviewed source to the existing GitHub repository.
+2. Wait for the existing Netlify site to finish deploying.
+3. Sign in and confirm the dashboard loads.
+4. Confirm one profile picture can load (and upload only if needed) using the existing profile bucket.
+5. On two devices using the same account, create and delete one test voice note; confirm the change appears on the other device after its refresh interval or page refresh.
+6. Send one AI chat message and confirm its history appears on the second device.
+7. Test microphone capture and transcription on desktop and mobile.
+8. Confirm browser console has no new blocking errors.
 
-AFTER DEPLOYMENT
-1. Sign in using the same account used by the two existing WELLCOME apps.
-2. Confirm the same business workspace appears.
-3. Test one harmless customer/payment read first.
-4. Test a small profile-image upload and confirm it uses the existing bucket.
-5. Test evidence listing/download before uploading new evidence.
-6. Test a split payment and confirm it appears consistently across apps.
-
-A successful Netlify deployment does not by itself prove live Supabase
-cross-app synchronization. Complete the checks above before declaring sync verified.
+No deployment or live database action is performed by this ZIP itself.

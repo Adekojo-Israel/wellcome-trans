@@ -32,3 +32,8 @@ For production, add server-side validation and audit logging, verify payment web
 ## Cloud record sync migration
 
 Run `migrations/20261114_cloud_record_sync.sql` in the Supabase SQL Editor before using the cloud-sync build. It adds transaction-date fields needed to preserve the dates entered in WELLCOME. The frontend then loads and merges business-scoped customers, orders, payments and expenses, and uses idempotent upserts for new/updated records. Local browser records are retained. Deletion propagation and evidence-file Storage sync are not included in this first integration step.
+
+
+## WELLCOME TRANS Inventory (4 December 2026)
+
+Apply `migrations/20261204_inventory_catalogue_and_stock_ledger.sql` in the Supabase SQL Editor before using cross-device inventory. It creates business-scoped `products` and append-only `stock_movements` tables, enables RLS, and exposes the authenticated `adjust_product_stock` RPC for locked stock updates. Existing tables and records are not altered. The browser module supports catalogue entry and manual opening/restock/sale/return/adjustment movements. Orders do not yet automatically decrement inventory; that integration remains a separate implementation task.

@@ -1,3 +1,9 @@
+-- HISTORICAL MIGRATION — DO NOT RUN AS PART OF THE CURRENT TRANS RELEASE.
+-- This older file names the plural `wellcome-profile-images` bucket. The owner
+-- has verified the existing shared project uses `wellcome-profile-image`
+-- (singular), which the current client code now uses. No bucket/schema/RLS
+-- changes are required for the final source deployment.
+
 -- WELLCOME cross-device profile and AI conversation sync.
 -- Run once in Supabase SQL Editor while signed in as project owner.
 

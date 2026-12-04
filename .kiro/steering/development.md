@@ -106,8 +106,8 @@ must be respected:
 - New columns on existing tables must use `ADD COLUMN IF NOT EXISTS`.
 - Do not `DROP` existing tables, columns or policies unless the migration is explicitly a
   corrective fix and the dropped item is replaced in the same migration.
-- Fix the known trailing-comma bug in `20261114_document_intelligence.sql` before running
-  it; do not work around it by running partial SQL manually.
+- Preserve the corrected `20261114_document_intelligence.sql`; do not re-run historical
+  migrations against the already-configured shared production project without explicit approval.
 
 ---
 
@@ -270,27 +270,30 @@ Do not describe a feature as working if only source-level checks have passed. Us
 
 ---
 
-## Known issues that must be fixed before launch
+## Current release status (4 December 2026)
 
-These are pre-existing bugs found during the initial audit. They must be resolved before
-the Kiroween 2026 submission is considered complete.
+The initial-audit blockers listed in earlier project notes have been addressed in the current
+source: the document-intelligence SQL trailing comma is corrected, the Firebase model
+identifier is configured and must not be changed without current documentation/runtime
+evidence, the TRANS Supabase `siteUrl` is set, split-payment cloud fields are mapped, and
+the App Check site-key field is populated. The profile-image client now targets the
+owner-verified singular bucket `wellcome-profile-image`.
 
-| ID | Priority | File | Action required |
-|---|---|---|---|
-| B1 | Critical | `supabase/migrations/20261114_document_intelligence.sql` | Remove trailing comma after `processed_at` column definition. |
-| B2 | Critical | `scripts/firebase-ai.js` | Replace `"gemini-3.5-flash-lite"` with the correct current Firebase AI Logic model name. |
-| B3 | Critical | `scripts/supabase-config.js` | Set `siteUrl` to the final Netlify hostname after deployment. |
-| B4 | High | `cloud-sync.js` + schema | Add split-payment columns to Supabase `payments` table and mapping in `cloud-sync.js`. |
-| B5 | Low | `styles/app.js` | Add a prominent comment at the top making clear this is an orphaned prototype, or remove it after confirming it is unreferenced. |
+`styles/app.js` remains an unreferenced legacy prototype. `index.html` does not load it;
+`app.js` in `scripts/` is the active application. Do not add the legacy file to the script
+load order.
 
-Additionally, `appCheckSiteKey` must be set in `scripts/firebase-config.js` before the
-Firebase AI Logic feature can be demonstrated. This requires deploying to Netlify, obtaining
-the hostname, and registering a reCAPTCHA Enterprise key for that hostname in the Firebase
-Console.
+Remaining release work is operational, not another feature phase: deploy the reviewed source
+to the existing TRANS Netlify site, complete the short live smoke tests, record the demo,
+and review the public Git history for secrets before final submission.
 
 
-## 2026-12-01 verified implementation update
-- Split-payment cloud round-trip now maps `parentPaymentId`, `allocatedAmount`, `splitRemainder`, `splitAt`, and `splitHistoryUpdatedAt` to additive payment columns. Apply `supabase/migrations/20261201_split_payment_cloud_sync.sql` before deploying this code.
-- Removed the trailing comma in the `evidence_extractions` table definition in `20261114_document_intelligence.sql`.
-- Added `tests/split-payment-cloud-sync.test.js` to guard the mapping and migration assumptions.
-- Do not change Firebase model configuration based only on earlier audit claims: the current official Firebase AI Logic model list includes `gemini-3.5-flash-lite`. Runtime App Check configuration also remains deployment-specific and was not changed.
+## Historical implementation update (1 December 2026)
+
+The split-payment cloud mapping and additive payment columns were introduced in this update;
+the owner has since applied and verified the required shared-database changes. The migration
+is retained as history and must not be re-run against the current shared project. The
+`evidence_extractions` trailing comma was also corrected in source. The Firebase model
+identifier remains `gemini-3.5-flash-lite`; do not change it based on superseded audit claims.
+The current source has a populated App Check site-key field; hostname restrictions and server-
+side enforcement must still be verified in the provider consoles.

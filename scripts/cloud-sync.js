@@ -3,7 +3,10 @@
   'use strict';
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const tables = ['customers', 'orders', 'payments', 'expenses'];
-  const PROFILE_BUCKET = 'wellcome-profile-images'; // Match the existing private bucket in the shared Supabase project.
+  const auxiliaryCollections = ['customerCredits', 'refunds', 'paymentEvents', 'evidenceEvents', 'orderEvents', 'voice_notes', 'workspace_settings'];
+  const localCollectionName = collection => collection === 'workspace_settings' ? 'settings' : collection;
+  const cloudCollectionName = collection => collection === 'settings' ? 'workspace_settings' : collection;
+  const PROFILE_BUCKET = 'wellcome-profile-image'; // Existing shared Supabase bucket (singular); do not create a second bucket.
   let business = null;
   let user = null;
   let ready = false;
@@ -61,10 +64,45 @@
       for (const record of localState[table] || []) if (!byId.has(record.id)) byId.set(record.id, record);
       localState[table] = [...byId.values()];
     }
+    // Load auxiliary business records from the additive TRANS-only table.
+    const auxiliary = {};
+    for (const collection of auxiliaryCollections) {
+      const { data, error } = await supabase.from('wellcome_workspace_records')
+        .select('record_id,payload,updated_at')
+        .eq('business_id', business.id).eq('user_id', user.id).eq('collection_name', collection);
+      if (error) throw new Error(`Could not load ${collection} from the shared workspace: ${error.message}`);
+      auxiliary[collection] = (data || []).map(row => row.payload).filter(Boolean);
+    }
+    for (const collection of auxiliaryCollections) {
+      const localKey = localCollectionName(collection);
+      if (collection === 'workspace_settings') {
+        localState.settings = { ...(localState.settings || {}), ...(auxiliary.workspace_settings[0] || {}) };
+      } else {
+        const localRows = collection === 'voice_notes' ? (localState.voice_notes || []) : (localState[localKey] || []);
+        const cloudRows = auxiliary[collection];
+        const byId = new Map(cloudRows.filter(row => row?.id != null).map(row => [String(row.id), row]));
+        if (collection === 'voice_notes') {
+          // For voice notes, cloud is authoritative. Re-importing an old local
+          // copy that is absent from cloud would resurrect a note deleted on
+          // another device. Preserve only genuinely pending local uploads.
+          for (const row of localRows) {
+            if (row?.id != null && row.cloudSyncPending && !byId.has(String(row.id))) byId.set(String(row.id), row);
+          }
+        } else {
+          for (const row of localRows) if (row?.id != null && !byId.has(String(row.id))) byId.set(String(row.id), row);
+        }
+        localState[localKey] = [...byId.values()];
+      }
+    }
     ready = true;
     // Import local-only records and refresh cloud copies using idempotent upserts.
     for (const table of tables) await upsert(table, localState[table], localState.customers, localState.orders);
-    return { counts: Object.fromEntries(tables.map(t => [t, localState[t].length])) };
+    for (const collection of auxiliaryCollections) {
+      const localKey = localCollectionName(collection);
+      const value = collection === 'workspace_settings' ? [{ id: `${user.id}:workspace-settings`, ...(localState.settings || {}) }] : (localState[localKey] || []);
+      await syncCollection(collection, value);
+    }
+    return { counts: Object.fromEntries([...tables, ...auxiliaryCollections].map(key => { const localKey = localCollectionName(key); return [key, key === 'workspace_settings' ? 1 : (localState[localKey] || []).length]; })) };
   }
   async function loadAuditEvents(limit = 100) {
     if (!ready || !business?.id) throw new Error('Business cloud connection is not ready.');
@@ -148,6 +186,36 @@
     const { error: rowError } = await client().from('evidence_documents').delete().eq('id', item.id).eq('business_id', business.id);
     if (rowError) throw new Error(`Cloud file removed, but its evidence record could not be removed: ${rowError.message}`);
   }
+  // Voice recordings reuse the existing private evidence bucket and its business-folder RLS.
+  // Audio bytes never enter JSONB/localStorage; only metadata and the private Storage path do.
+  async function uploadVoiceNoteAudio(blob, note) {
+    if (!ready || !business?.id || !user?.id) throw new Error('Sign in before uploading a voice recording.');
+    if (!(blob instanceof Blob) || !blob.size) throw new Error('The voice recording is empty.');
+    const mime = String(blob.type || note.audioMime || 'audio/webm').split(';')[0].toLowerCase();
+    const extensions = { 'audio/webm':'webm', 'audio/ogg':'ogg', 'audio/mp4':'m4a', 'audio/mpeg':'mp3', 'audio/wav':'wav' };
+    if (!extensions[mime]) throw new Error(`Unsupported voice recording format: ${mime}`);
+    const path = `${business.id}/voice-notes/${String(note.id).replace(/[^a-zA-Z0-9_-]/g, '_')}/recording.${extensions[mime]}`;
+    // Each note gets a unique immutable path. Avoid upsert: true because Storage
+    // upserts require extra SELECT/UPDATE permissions that ordinary evidence uploads
+    // do not need; this path is never intentionally overwritten.
+    const { error } = await client().storage.from('wellcome-evidence').upload(path, blob, { contentType: mime, upsert: false });
+    if (error) {
+      const detail = [error.message, error.code && `code ${error.code}`, error.statusCode && `HTTP ${error.statusCode}`].filter(Boolean).join(' · ');
+      throw new Error(`Voice recording cloud upload failed (${detail}).`);
+    }
+    return { storagePath: path, audioMime: mime, audioSize: blob.size, audioUploadedAt: new Date().toISOString() };
+  }
+  async function downloadVoiceNoteAudio(note) {
+    if (!ready || !note?.storagePath) throw new Error('This recording is not available in the cloud workspace yet.');
+    const { data, error } = await client().storage.from('wellcome-evidence').download(note.storagePath);
+    if (error) { const detail = [error.message, error.code && `code ${error.code}`, error.statusCode && `HTTP ${error.statusCode}`].filter(Boolean).join(' · '); throw new Error(`Could not download the voice recording (${detail}).`); }
+    return data;
+  }
+  async function deleteVoiceNoteAudio(note) {
+    if (!ready || !note?.storagePath) return;
+    const { error } = await client().storage.from('wellcome-evidence').remove([note.storagePath]);
+    if (error) throw new Error(`Could not delete the cloud voice recording: ${error.message}`);
+  }
 
 
   async function loadWorkspaceProfile() {
@@ -209,8 +277,55 @@
     if (error) throw new Error(`Could not delete the AI conversation: ${error.message}`);
   }
 
+  async function loadCollection(collection) {
+    if (!ready || !business?.id || !user?.id || !auxiliaryCollections.includes(collection)) return [];
+    const { data, error } = await client().from('wellcome_workspace_records')
+      .select('payload,updated_at').eq('business_id', business.id)
+      .eq('user_id', user.id).eq('collection_name', collection)
+      .order('updated_at', { ascending: false });
+    if (error) throw new Error(`Could not refresh ${collection}: ${error.message}`);
+    return (data || []).map(row => row.payload).filter(Boolean);
+  }
+
+  async function deleteCollectionRecord(collection, recordId) {
+    if (!ready || !business?.id || !user?.id || !auxiliaryCollections.includes(collection)) return;
+    const { error } = await client().from('wellcome_workspace_records').delete()
+      .eq('business_id', business.id).eq('user_id', user.id)
+      .eq('collection_name', collection).eq('record_id', String(recordId));
+    if (error) throw new Error(`Could not delete this ${collection === 'voice_notes' ? 'voice note' : 'record'} from the shared workspace: ${error.message}`);
+  }
+
+  async function syncCollection(collection, records) {
+    if (!ready || !business?.id || !user?.id || !auxiliaryCollections.includes(collection) || !Array.isArray(records)) return;
+    const rows = records.filter(record => record && record.id != null).map(record => ({
+      business_id: business.id, user_id: user.id, collection_name: collection,
+      record_id: String(record.id), payload: record, updated_at: new Date().toISOString()
+    }));
+    const keepIds = rows.map(row => row.record_id);
+    const { data: existing, error: listError } = await client().from('wellcome_workspace_records')
+      .select('record_id').eq('business_id', business.id).eq('user_id', user.id).eq('collection_name', collection);
+    if (listError) throw new Error(`Could not check existing ${collection} records: ${listError.message}`);
+    const removeIds = (existing || []).map(row => row.record_id).filter(id => !keepIds.includes(id));
+    if (removeIds.length) {
+      const { error: deleteError } = await client().from('wellcome_workspace_records').delete()
+        .eq('business_id', business.id).eq('user_id', user.id).eq('collection_name', collection).in('record_id', removeIds);
+      if (deleteError) throw new Error(`Could not sync deletions for ${collection}: ${deleteError.message}`);
+    }
+    if (!rows.length) return;
+    const { error } = await client().from('wellcome_workspace_records')
+      .upsert(rows, { onConflict: 'business_id,collection_name,record_id' });
+    if (error) throw new Error(`Cloud sync failed for ${collection}: ${error.message}`);
+  }
+
   function sync(table, records, allCustomers, allOrders) {
-  if (!ready || !tables.includes(table)) return;
+  if (!ready) return;
+  if (auxiliaryCollections.includes(cloudCollectionName(table))) {
+    const cloudCollection = cloudCollectionName(table);
+    queue = queue.catch(() => {}).then(() => syncCollection(cloudCollection, table === 'settings' ? [{ id: `${user.id}:workspace-settings`, ...(records || {}) }] : (records || [])));
+    queue.catch(error => { console.error('[WELLCOME auxiliary cloud sync]', error); window.dispatchEvent(new CustomEvent('wellcome:cloud-sync-error', { detail: { message: error.message } })); });
+    return;
+  }
+  if (!tables.includes(table)) return;
   
   queue = queue
     .catch(() => {})
@@ -230,5 +345,5 @@
     );
   });
 }
-  window.WELLCOME_CLOUD = { hydrate, sync, deleteAssistantChat, loadAuditEvents, listEvidence, uploadEvidence, updateEvidenceLink, downloadEvidence, deleteEvidence, loadWorkspaceProfile, saveWorkspaceProfile, uploadProfileImage, loadAssistantChats, saveAssistantChats, get ready() { return ready; } };
+  window.WELLCOME_CLOUD = { hydrate, sync, syncCollection, deleteCollectionRecord, loadCollection, deleteAssistantChat, loadAuditEvents, listEvidence, uploadEvidence, updateEvidenceLink, downloadEvidence, deleteEvidence, uploadVoiceNoteAudio, downloadVoiceNoteAudio, deleteVoiceNoteAudio, loadWorkspaceProfile, saveWorkspaceProfile, uploadProfileImage, loadAssistantChats, saveAssistantChats, get ready() { return ready; } };
 })();
